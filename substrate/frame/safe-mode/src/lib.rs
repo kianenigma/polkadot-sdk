@@ -379,7 +379,8 @@ pub mod pallet {
 		/// This can be called whether or not safe-mode is entered.
 		///
 		/// Emits a [`Event::DepositSlashed`] event on success.
-		/// Errors with [`Error::NoDeposit`] if the account has no deposit at the specified block.
+		/// Errors with [`Error::NoDeposit`] if the account has no reserved currency at the
+		/// specified block.
 		///
 		/// Can only be called by the [`Config::ForceDepositOrigin`] origin.
 		#[pallet::call_index(5)]
