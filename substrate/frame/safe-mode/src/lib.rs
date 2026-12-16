@@ -145,7 +145,7 @@ pub mod pallet {
 		/// The `Success` value is the number of blocks that this origin can extend the safe-mode.
 		type ForceExtendOrigin: EnsureOrigin<Self::RuntimeOrigin, Success = BlockNumberFor<Self>>;
 
-		/// The origin that may call [`Pallet::force_enter`].
+		/// The origin that may call [`Pallet::force_exit`].
 		type ForceExitOrigin: EnsureOrigin<Self::RuntimeOrigin>;
 
 		/// The only origin that can force to release or slash a deposit.
@@ -165,7 +165,7 @@ pub mod pallet {
 		#[pallet::constant]
 		type ReleaseDelay: Get<Option<BlockNumberFor<Self>>>;
 
-		// Weight information for extrinsics in this pallet.
+		/// Weight information for extrinsics in this pallet.
 		type WeightInfo: WeightInfo;
 	}
 
@@ -328,7 +328,7 @@ pub mod pallet {
 		/// This accumulates on top of the current remaining duration.
 		/// Reserves [`Config::ExtendDepositAmount`] from the caller's account.
 		/// Emits an [`Event::Extended`] event on success.
-		/// Errors with [`Error::Exited`] if the safe-mode is entered.
+		/// Errors with [`Error::Exited`] if the safe-mode is not entered.
 		/// Errors with [`Error::NotConfigured`] if the deposit amount is `None`.
 		///
 		/// This may be called by any signed origin with [`Config::ExtendDepositAmount`] free
@@ -376,10 +376,10 @@ pub mod pallet {
 		/// Slash a deposit for an account that entered or extended safe-mode at a given
 		/// historical block.
 		///
-		/// This can only be called while safe-mode is entered.
+		/// This can be called whether or not safe-mode is entered.
 		///
 		/// Emits a [`Event::DepositSlashed`] event on success.
-		/// Errors with [`Error::Entered`] if safe-mode is entered.
+		/// Errors with [`Error::NoDeposit`] if the account has no deposit at the specified block.
 		///
 		/// Can only be called by the [`Config::ForceDepositOrigin`] origin.
 		#[pallet::call_index(5)]
@@ -424,7 +424,6 @@ pub mod pallet {
 		/// This can be called while safe-mode is still entered.
 		///
 		/// Emits a [`Event::DepositReleased`] event on success.
-		/// Errors with [`Error::Entered`] if safe-mode is entered.
 		/// Errors with [`Error::NoDeposit`] if the payee has no reserved currency at the
 		/// specified block.
 		///
@@ -537,7 +536,7 @@ impl<T: Config> Pallet<T> {
 		Ok(())
 	}
 
-	/// Logic for the [`crate::Pallet::slash_deposit`] call.
+	/// Logic for the [`crate::Pallet::force_slash_deposit`] call.
 	pub(crate) fn do_force_deposit(
 		account: T::AccountId,
 		block: BlockNumberFor<T>,
