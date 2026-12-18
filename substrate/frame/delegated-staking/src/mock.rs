@@ -147,6 +147,7 @@ parameter_types! {
 	pub const PoolsPalletId: PalletId = PalletId(*b"py/nopls");
 }
 impl pallet_nomination_pools::Config for Runtime {
+	type FlowLimiter = ();
 	type RuntimeEvent = RuntimeEvent;
 	type WeightInfo = ();
 	type Currency = Balances;

@@ -464,6 +464,7 @@ parameter_types! {
 }
 
 impl pallet_staking_async::Config for Runtime {
+	type FlowLimiter = ();
 	type Filter = ();
 	type RuntimeHoldReason = RuntimeHoldReason;
 
@@ -619,6 +620,7 @@ impl sp_staking::budget::IssuanceCurve<Balance> for OneTokenPerMillisecond {
 }
 
 impl pallet_dap::Config for Runtime {
+	type FlowLimiter = ();
 	type Currency = Balances;
 	type PalletId = DapPalletId;
 	type IssuanceCurve = OneTokenPerMillisecond;
