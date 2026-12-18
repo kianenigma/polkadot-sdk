@@ -479,6 +479,7 @@ ord_parameter_types! {
 }
 
 impl pools::Config for Runtime {
+	type FlowLimiter = ();
 	type RuntimeEvent = RuntimeEvent;
 	type WeightInfo = ();
 	type Currency = Balances;

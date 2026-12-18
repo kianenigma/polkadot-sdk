@@ -365,7 +365,7 @@ use frame_support::{
 	traits::{
 		fungible::{Inspect, InspectFreeze, Mutate, MutateFreeze},
 		tokens::{Fortitude, Preservation},
-		Contains, Defensive, DefensiveOption, DefensiveResult, DefensiveSaturating, Get,
+		Contains, Defensive, DefensiveOption, DefensiveResult, DefensiveSaturating, FlowLimit, Get,
 	},
 	DefaultNoBound, PalletError,
 };
@@ -421,6 +421,16 @@ pub type BlockNumberFor<T> =
 	<<T as Config>::BlockNumberProvider as BlockNumberProvider>::BlockNumber;
 
 pub const POINTS_TO_BALANCE_INIT_RATIO: u32 = 1;
+
+/// The flows of this pallet that can be limited, see [`Config::FlowLimiter`].
+#[derive(
+	Encode, Decode, DecodeWithMemTracking, MaxEncodedLen, TypeInfo, Debug, PartialEq, Eq, Clone,
+)]
+pub enum FlowLane {
+	/// The funds that leave a pool when a member withdraws unbonded funds.
+	#[codec(index = 0)]
+	Withdraw,
+}
 
 /// Possible operations on the configuration values of this pallet.
 #[derive(
@@ -1664,6 +1674,9 @@ pub mod pallet {
 		/// Weight information for extrinsics in this pallet.
 		type WeightInfo: weights::WeightInfo;
 
+		/// Limits how much members can withdraw from all pools together per unit of time.
+		type FlowLimiter: FlowLimit<FlowLane, BalanceOf<Self>>;
+
 		/// The currency type used for nomination pool.
 		type Currency: Mutate<Self::AccountId>
 			+ MutateFreeze<Self::AccountId, Id = Self::RuntimeFreezeReason>;
@@ -2499,6 +2512,8 @@ pub mod pallet {
 					Pool::from(bonded_pool.bonded_account()),
 					Member::from(member_account.clone()),
 				));
+
+			T::FlowLimiter::note(FlowLane::Withdraw, balance_to_unbond)?;
 
 			// this can fail if the pool uses `DelegateStake` strategy and the member delegation
 			// is not claimed yet. See `Call::migrate_delegation()`.

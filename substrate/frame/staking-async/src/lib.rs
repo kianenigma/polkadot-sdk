@@ -748,6 +748,24 @@ pub(crate) fn pot_slot(era: EraIndex) -> u32 {
 	era % POT_POOL_SIZE
 }
 
+/// The flows of this pallet that can be limited, see [`Config::FlowLimiter`].
+#[derive(
+	Debug,
+	Clone,
+	PartialEq,
+	Eq,
+	Encode,
+	Decode,
+	codec::DecodeWithMemTracking,
+	MaxEncodedLen,
+	TypeInfo,
+)]
+pub enum FlowLane {
+	/// The stake that leaves staking when unbonded funds are withdrawn.
+	#[codec(index = 0)]
+	Withdraw,
+}
+
 /// Kind of reward managed by staking pots.
 #[derive(
 	Debug, Clone, Copy, PartialEq, Eq, Encode, Decode, codec::DecodeWithMemTracking, TypeInfo,

@@ -172,7 +172,7 @@ pub mod pallet {
 				Mutate as FungiblesMutate,
 			},
 			tokens::{DepositConsequence, Fortitude, Precision, Preservation, Provenance},
-			CallerTrait, Consideration, EnsureOriginWithArg, Footprint, OriginTrait,
+			CallerTrait, Consideration, EnsureOriginWithArg, FlowLimit, Footprint, OriginTrait,
 		},
 		PalletId,
 	};
@@ -289,6 +289,22 @@ pub mod pallet {
 		}
 	}
 
+	/// The flows of this pallet that can be limited, see [`Config::FlowLimiter`].
+	///
+	/// Both are per PSM instance, across all its external assets, in units of the internal asset.
+	#[derive(
+		Encode, Decode, DecodeWithMemTracking, MaxEncodedLen, TypeInfo, Clone, PartialEq, Eq, Debug,
+	)]
+	pub enum FlowLane<AssetId> {
+		/// The internal asset minted by [`Pallet::mint`], including the fee.
+		#[codec(index = 0)]
+		Mint(AssetId),
+		/// The internal asset burned by [`Pallet::redeem`], which is the value that leaves the
+		/// reserve.
+		#[codec(index = 1)]
+		Redeem(AssetId),
+	}
+
 	pub(crate) type BalanceOf<T> = <<T as Config>::Fungibles as FungiblesInspect<
 		<T as frame_system::Config>::AccountId,
 	>>::Balance;
@@ -398,6 +414,9 @@ pub mod pallet {
 
 		/// Asset identifier type.
 		type AssetId: Parameter + Member + Clone + MaybeSerializeDeserialize + MaxEncodedLen + Ord;
+
+		/// Limits how much [`Pallet::mint`] and [`Pallet::redeem`] can move per unit of time.
+		type FlowLimiter: FlowLimit<FlowLane<Self::AssetId>, BalanceOf<Self>>;
 
 		/// A type representing the weights required by the dispatchables of this pallet.
 		type WeightInfo: WeightInfo;
@@ -787,6 +806,7 @@ pub mod pallet {
 			let max_debt = Self::max_asset_debt(&internal_asset, &external_asset, &info);
 			let new_debt = current_debt.saturating_add(internal_equivalent);
 			ensure!(new_debt <= max_debt, Error::<T>::ExceedsMaxPsmDebt);
+			T::FlowLimiter::note(FlowLane::Mint(internal_asset.clone()), internal_equivalent)?;
 
 			let psm_account = Self::psm_account(&internal_asset);
 			// Credit `who` before debiting it, so that the account stays alive throughout.
@@ -913,6 +933,7 @@ pub mod pallet {
 				defensive!("PSM reserve is less than expected output amount");
 				return Err(Error::<T>::Unexpected.into());
 			}
+			T::FlowLimiter::note(FlowLane::Redeem(internal_asset.clone()), effective_internal_net)?;
 
 			// `burn_from` would also burn a remainder below `min_balance`, which this pair's debt
 			// may not cover. Send it to the fee destination along with the fee instead, if the fee
