@@ -59,7 +59,7 @@ use xcm_builder::{
 	AllowExplicitUnpaidExecutionFrom, AllowHrmpNotificationsFromRelayChain,
 	AllowKnownQueryResponses, AllowSubscriptionsFrom, AllowTopLevelPaidExecutionFrom,
 	DenyRecursively, DenyReserveTransferToRelayChain, DenyThenTry, DescribeAllTerminal,
-	DescribeFamily, EnsureXcmOrigin, ExternalConsensusLocationsConverterFor,
+	DescribeFamily, EnsureXcmOrigin, ExternalConsensusLocationsConverterFor, FlowLimitedTransactor,
 	FrameTransactionalProcessor, FungibleAdapter, FungiblesAdapter, HashedDescription, IsConcrete,
 	IsParentsOnly, LocalMint, MatchInClassInstances, MatchedConvertedConcreteId, MintLocation,
 	NetworkExportTableItem, NoChecking, OriginToPluralityVoice, ParentAsSuperuser, ParentIsPreset,
@@ -244,6 +244,22 @@ pub type AssetTransactors = (
 	UniquesTransactor,
 	ERC20Transactor,
 );
+
+/// The locations whose accounts here hold the reserves of other chains: the relay chain, sibling
+/// parachains, and other consensus systems and their parachains. What they release is limited by
+/// [`FlowLimitedTransactor`].
+pub struct ReserveHolders;
+impl Contains<Location> for ReserveHolders {
+	fn contains(location: &Location) -> bool {
+		matches!(
+			location.unpack(),
+			(1, []) |
+				(1, [Parachain(_)]) |
+				(2, [GlobalConsensus(_)]) |
+				(2, [GlobalConsensus(_), Parachain(_)])
+		)
+	}
+}
 
 /// This is the type we use to convert an (incoming) XCM origin into a local `Origin` instance,
 /// ready for dispatching a transaction with Xcm's `Transact`. There is an `OriginKind` which can
@@ -442,7 +458,8 @@ impl xcm_executor::Config for XcmConfig {
 	type RuntimeCall = RuntimeCall;
 	type XcmSender = XcmRouter;
 	type XcmEventEmitter = PolkadotXcm;
-	type AssetTransactor = AssetTransactors;
+	type AssetTransactor =
+		FlowLimitedTransactor<AssetTransactors, crate::FlowLimiter, ReserveHolders>;
 	type OriginConverter = XcmOriginToTransactDispatchOrigin;
 	type IsReserve = TrustedReserves;
 	type IsTeleporter = TrustedTeleporters;

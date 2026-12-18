@@ -275,6 +275,7 @@ parameter_types! {
 }
 
 impl pallet_nomination_pools::Config for Runtime {
+	type FlowLimiter = ();
 	type RuntimeEvent = RuntimeEvent;
 	type WeightInfo = ();
 	type Currency = Balances;

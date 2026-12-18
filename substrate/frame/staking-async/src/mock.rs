@@ -511,6 +511,7 @@ pub fn general_staker_pot() -> AccountId {
 }
 
 impl pallet_dap::Config for Test {
+	type FlowLimiter = ();
 	type Currency = Balances;
 	type PalletId = DapPalletId;
 	type IssuanceCurve = OneTokenPerMillisecond;
@@ -574,6 +575,7 @@ pub(crate) fn setup_dap() {
 }
 
 impl Config for Test {
+	type FlowLimiter = ();
 	type OldCurrency = Balances;
 	type Currency = Balances;
 	type RewardRemainder = RewardRemainderMock;

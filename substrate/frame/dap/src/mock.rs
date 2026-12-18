@@ -104,6 +104,7 @@ impl sp_staking::budget::BudgetRecipient<AccountId> for TestValidatorIncentiveRe
 }
 
 impl Config for Test {
+	type FlowLimiter = ();
 	type Currency = Balances;
 	type PalletId = DapPalletId;
 	type IssuanceCurve = TestIssuanceCurve;

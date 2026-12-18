@@ -55,7 +55,7 @@ use frame_support::{
 	traits::{
 		fungible::{Balanced, Credit, Inspect, Mutate, Unbalanced},
 		tokens::{Fortitude, Preservation},
-		Currency, Imbalance, OnUnbalanced, Time,
+		Currency, FlowLimit, Imbalance, OnUnbalanced, Time,
 	},
 	weights::WeightMeter,
 	PalletId,
@@ -75,6 +75,16 @@ pub const MAX_BUDGET_RECIPIENTS: u32 = 16;
 /// Type alias for balance.
 pub type BalanceOf<T> =
 	<<T as Config>::Currency as Inspect<<T as frame_system::Config>::AccountId>>::Balance;
+
+/// The flows of this pallet that can be limited, see [`Config::FlowLimiter`].
+#[derive(
+	Encode, Decode, DecodeWithMemTracking, MaxEncodedLen, TypeInfo, Clone, PartialEq, Eq, Debug,
+)]
+pub enum FlowLane {
+	/// The issuance minted by a drip.
+	#[codec(index = 0)]
+	Issuance,
+}
 
 /// Type alias for the budget allocation map.
 pub type BudgetAllocationMap = BoundedBTreeMap<BudgetKey, Perbill, ConstU32<MAX_BUDGET_RECIPIENTS>>;
@@ -141,6 +151,10 @@ pub mod pallet {
 		/// Origin that can update budget allocation percentages.
 		type BudgetOrigin: EnsureOrigin<Self::RuntimeOrigin>;
 
+		/// Limits how much issuance can be minted per unit of time. A drip that does not fit is
+		/// skipped as a whole.
+		type FlowLimiter: FlowLimit<FlowLane, BalanceOf<Self>>;
+
 		/// Weight information for extrinsics in this pallet.
 		type WeightInfo: crate::weights::WeightInfo;
 	}
@@ -174,6 +188,8 @@ pub mod pallet {
 	pub enum UnexpectedKind {
 		/// Failed to mint issuance.
 		MintFailed,
+		/// A drip was skipped because it did not fit in the limit of [`Config::FlowLimiter`].
+		IssuanceLimited,
 		/// Elapsed time was clamped at the safety ceiling.
 		ElapsedClamped {
 			/// The actual elapsed time in milliseconds.
@@ -413,6 +429,11 @@ pub mod pallet {
 			let issuance = T::IssuanceCurve::issue(total_issuance, elapsed);
 
 			if issuance.is_zero() {
+				return BalanceOf::<T>::zero();
+			}
+
+			if T::FlowLimiter::note(FlowLane::Issuance, issuance).is_err() {
+				Self::deposit_event(Event::Unexpected(UnexpectedKind::IssuanceLimited));
 				return BalanceOf::<T>::zero();
 			}
 

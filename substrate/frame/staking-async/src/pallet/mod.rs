@@ -395,6 +395,10 @@ pub mod pallet {
 		#[pallet::no_default_bounds]
 		type EventListeners: sp_staking::OnStakingUpdate<Self::AccountId, BalanceOf<Self>>;
 
+		/// Limits how much stake can be withdrawn per unit of time.
+		#[pallet::no_default_bounds]
+		type FlowLimiter: frame_support::traits::FlowLimit<crate::FlowLane, BalanceOf<Self>>;
+
 		/// Maximum allowed era duration in milliseconds.
 		///
 		/// This provides a defensive upper bound to cap the effective era duration, preventing
@@ -496,6 +500,7 @@ pub mod pallet {
 			type MaxEraDuration = ();
 			type MaxPruningItems = MaxPruningItems;
 			type EventListeners = ();
+			type FlowLimiter = ();
 			type Filter = Nothing;
 			type WeightInfo = ();
 			type IsValidatorInactive = ();

@@ -167,6 +167,7 @@ impl crate::Config for Test {
 	type RuntimeOrigin = RuntimeOrigin;
 	type PalletsOrigin = OriginCaller;
 	type AssetId = u32;
+	type FlowLimiter = ();
 	type WeightInfo = ();
 	type PalletId = PsmPalletId;
 	type MaxExternals = ConstU32<10>;
