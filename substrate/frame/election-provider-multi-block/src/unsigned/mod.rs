@@ -497,7 +497,7 @@ mod authorize {
 
 	#[test]
 	fn retracts_wrong_phase() {
-		ExtBuilder::mock_signed().signed_phase(5, 6).build_and_execute(|| {
+		ExtBuilder::mock_signed().signed_phase(5, 12).build_and_execute(|| {
 			let solution = raw_paged_solution_low_score();
 			let call =
 				Call::<Runtime>::submit_unsigned { paged_solution: Box::new(solution.clone()) };

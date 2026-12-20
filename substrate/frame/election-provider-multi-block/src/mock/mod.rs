@@ -151,7 +151,8 @@ parameter_types! {
 	pub static Pages: PageIndex = 3;
 	pub static UnsignedPhase: BlockNumber = 5;
 	pub static SignedPhase: BlockNumber = 5;
-	pub static SignedValidationPhase: BlockNumber = 6;
+	/// If set, the value of [`SignedValidationPhase`].
+	pub static SignedValidationPhaseOverride: Option<BlockNumber> = None;
 
 	pub static FallbackMode: FallbackModes = FallbackModes::Emergency;
 	pub static MinerTxPriority: u64 = 100;
@@ -180,6 +181,26 @@ parameter_types! {
 
 ord_parameter_types! {
 	pub const Manager: AccountId = 7;
+}
+
+/// The signed validation phase. Unless set, the shortest one the signed pallet accepts:
+/// `Pages * (MaxSubmissions + 1)`.
+pub struct SignedValidationPhase;
+impl SignedValidationPhase {
+	pub fn get() -> BlockNumber {
+		SignedValidationPhaseOverride::get().unwrap_or_else(|| {
+			(Pages::get() * (signed::SignedMaxSubmissions::get() + 1)) as BlockNumber
+		})
+	}
+
+	pub fn set(phase: BlockNumber) {
+		SignedValidationPhaseOverride::set(Some(phase));
+	}
+}
+impl Get<BlockNumber> for SignedValidationPhase {
+	fn get() -> BlockNumber {
+		SignedValidationPhase::get()
+	}
 }
 
 impl Get<Phase<Runtime>> for AreWeDone {
@@ -347,6 +368,16 @@ pub struct ExtBuilder {}
 
 impl ExtBuilder {
 	pub fn full() -> Self {
+		Self {}
+	}
+
+	/// [`Self::full`], with one signed submission and a signed validation phase of 6 blocks.
+	///
+	/// For tests written against a fixed timeline. With up to 3 pages, the signed pallet accepts
+	/// this window for one submission.
+	pub fn full_single_submission() -> Self {
+		signed::SignedMaxSubmissions::set(1);
+		SignedValidationPhase::set(6);
 		Self {}
 	}
 
@@ -721,7 +752,7 @@ pub fn roll_to_done() {
 ///
 /// This is intentionally made private and should not be exposed to tests. They should use other
 /// helper functions that impose some checks.
-fn roll_next() {
+pub fn roll_next() {
 	let now = System::block_number();
 	roll_to(now + 1);
 }

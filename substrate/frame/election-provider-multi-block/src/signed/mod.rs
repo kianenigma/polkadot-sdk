@@ -1151,6 +1151,16 @@ pub mod pallet {
 
 	#[pallet::hooks]
 	impl<T: Config> Hooks<BlockNumberFor<T>> for Pallet<T> {
+		fn integrity_test() {
+			// The validation window must be able to verify every entry of a full queue, with one
+			// entry of slack. See [`Pallet::min_signed_validation_phase`].
+			assert!(
+				T::SignedPhase::get().is_zero() ||
+					T::SignedValidationPhase::get() >= Self::min_signed_validation_phase(),
+				"SignedValidationPhase must be at least Pages * (MaxSubmissions + 1)"
+			);
+		}
+
 		#[cfg(feature = "try-runtime")]
 		fn try_state(n: BlockNumberFor<T>) -> Result<(), sp_runtime::TryRuntimeError> {
 			Self::do_try_state(n)
@@ -1170,6 +1180,16 @@ impl<T: Config> Pallet<T> {
 
 	fn is_invulnerable(who: &T::AccountId) -> bool {
 		Invulnerables::<T>::get().contains(who)
+	}
+
+	/// The shortest [`crate::Config::SignedValidationPhase`] that this pallet accepts:
+	/// `Pages * (MaxSubmissions + 1)`.
+	///
+	/// Verifying one entry takes [`crate::Config::Pages`] blocks, so this is enough to verify every
+	/// entry of a full queue, one after the other, with one entry of slack.
+	pub fn min_signed_validation_phase() -> BlockNumberFor<T> {
+		let pages: BlockNumberFor<T> = T::Pages::get().into();
+		pages.saturating_mul(T::MaxSubmissions::get().saturating_add(1).into())
 	}
 
 	/// Transfer `amount` from [`Config::RewardSource`] pot to `to`, or mint if `None`.
