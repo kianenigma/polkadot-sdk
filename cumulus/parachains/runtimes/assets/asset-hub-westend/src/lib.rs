@@ -1831,7 +1831,7 @@ impl_from_lane!(
 );
 
 impl pallet_flow_limiter::Config for Runtime {
-	type Lane = RuntimeFlowLane;
+	type RuntimeFlowLane = RuntimeFlowLane;
 	type Balance = Balance;
 	// Relay chain blocks: this chain's own block time can change, and a stalled chain should not
 	// stop limits from recovering.

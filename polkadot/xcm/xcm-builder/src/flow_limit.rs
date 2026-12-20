@@ -36,14 +36,18 @@ environmental::environmental!(limit_reached: bool);
 
 /// The lane of [`FlowLimitedTransactor`]: `asset` released from the account of `holder`, in units
 /// of `asset`.
+///
+/// Limits are stored by the encoded lane, so the fields are of a fixed XCM version and not of the
+/// latest one. A new XCM version then fails to compile here, instead of silently changing the
+/// encoding of every lane that has a limit.
 #[derive(
 	Encode, Decode, DecodeWithMemTracking, MaxEncodedLen, TypeInfo, Clone, PartialEq, Eq, Debug,
 )]
 pub struct ReserveReleaseLane {
 	/// The asset that is released.
-	pub asset: AssetId,
+	pub asset: xcm::v5::AssetId,
 	/// The location whose account the asset is released from.
-	pub holder: Location,
+	pub holder: xcm::v5::Location,
 }
 
 /// Wraps the asset transactor `Inner` and notes with `Limiter` every fungible asset that is
