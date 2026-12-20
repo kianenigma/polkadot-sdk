@@ -458,8 +458,12 @@ impl xcm_executor::Config for XcmConfig {
 	type RuntimeCall = RuntimeCall;
 	type XcmSender = XcmRouter;
 	type XcmEventEmitter = PolkadotXcm;
-	type AssetTransactor =
-		FlowLimitedTransactor<AssetTransactors, crate::FlowLimiter, ReserveHolders>;
+	type AssetTransactor = FlowLimitedTransactor<
+		AssetTransactors,
+		crate::FlowLimiter,
+		ReserveHolders,
+		pallet_xcm::FlowLane,
+	>;
 	type OriginConverter = XcmOriginToTransactDispatchOrigin;
 	type IsReserve = TrustedReserves;
 	type IsTeleporter = TrustedTeleporters;

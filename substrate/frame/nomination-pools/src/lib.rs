@@ -422,16 +422,6 @@ pub type BlockNumberFor<T> =
 
 pub const POINTS_TO_BALANCE_INIT_RATIO: u32 = 1;
 
-/// The flows of this pallet that can be limited, see [`Config::FlowLimiter`].
-#[derive(
-	Encode, Decode, DecodeWithMemTracking, MaxEncodedLen, TypeInfo, Debug, PartialEq, Eq, Clone,
-)]
-pub enum FlowLane {
-	/// The funds that leave a pool when a member withdraws unbonded funds.
-	#[codec(index = 0)]
-	Withdraw,
-}
-
 /// Possible operations on the configuration values of this pallet.
 #[derive(
 	Encode, Decode, DecodeWithMemTracking, MaxEncodedLen, TypeInfo, DebugNoBound, PartialEq, Clone,
@@ -1985,6 +1975,14 @@ pub mod pallet {
 			max_members_per_pool: Option<u32>,
 			global_max_commission: Option<Perbill>,
 		},
+	}
+
+	/// The flows of this pallet that can be limited, see [`Config::FlowLimiter`].
+	#[pallet::composite_enum]
+	pub enum FlowLane {
+		/// The funds that leave a pool when a member withdraws unbonded funds.
+		#[codec(index = 0)]
+		Withdraw,
 	}
 
 	#[pallet::error]
