@@ -436,6 +436,7 @@ parameter_types! {
 }
 
 impl pallet_staking_async::Config for Runtime {
+	type FlowLimiter = ();
 	type Filter = ();
 	type OldCurrency = Balances;
 	type Currency = Balances;
@@ -647,6 +648,7 @@ parameter_types! {
 }
 
 impl pallet_nomination_pools::Config for Runtime {
+	type FlowLimiter = ();
 	type Filter = ();
 	type RuntimeEvent = RuntimeEvent;
 	type WeightInfo = weights::pallet_nomination_pools::WeightInfo<Self>;
