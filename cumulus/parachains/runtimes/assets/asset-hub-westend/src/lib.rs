@@ -1806,8 +1806,6 @@ pub enum RuntimeFlowLane {
 	#[codec(index = 2)]
 	NominationPools(pallet_nomination_pools::FlowLane),
 	#[codec(index = 3)]
-	Dap(pallet_dap::FlowLane),
-	#[codec(index = 4)]
 	ReserveRelease(xcm_builder::ReserveReleaseLane),
 }
 
@@ -1826,7 +1824,6 @@ impl_from_lane!(
 	Psm(pallet_psm::FlowLane<xcm::v5::Location>),
 	Staking(pallet_staking_async::FlowLane),
 	NominationPools(pallet_nomination_pools::FlowLane),
-	Dap(pallet_dap::FlowLane),
 	ReserveRelease(xcm_builder::ReserveReleaseLane),
 );
 
