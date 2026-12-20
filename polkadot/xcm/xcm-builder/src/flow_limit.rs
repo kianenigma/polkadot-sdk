@@ -55,12 +55,18 @@ pub struct ReserveReleaseLane {
 ///
 /// `ReserveHolders` should contain the locations whose accounts hold the reserves of other chains,
 /// and not the accounts of users. Assets of all other locations pass through unchanged.
-pub struct FlowLimitedTransactor<Inner, Limiter, ReserveHolders>(
-	PhantomData<(Inner, Limiter, ReserveHolders)>,
+///
+/// `Lane` is the lane type that `Limiter` takes, made from a [`ReserveReleaseLane`].
+pub struct FlowLimitedTransactor<Inner, Limiter, ReserveHolders, Lane = ReserveReleaseLane>(
+	PhantomData<(Inner, Limiter, ReserveHolders, Lane)>,
 );
 
-impl<Inner, Limiter: FlowLimit<ReserveReleaseLane, u128>, ReserveHolders: Contains<Location>>
-	FlowLimitedTransactor<Inner, Limiter, ReserveHolders>
+impl<
+		Inner,
+		Limiter: FlowLimit<Lane, u128>,
+		ReserveHolders: Contains<Location>,
+		Lane: From<ReserveReleaseLane>,
+	> FlowLimitedTransactor<Inner, Limiter, ReserveHolders, Lane>
 {
 	fn note(what: &Asset, holder: &Location) -> XcmResult {
 		let Fungible(amount) = what.fun else { return Ok(()) };
@@ -69,7 +75,7 @@ impl<Inner, Limiter: FlowLimit<ReserveReleaseLane, u128>, ReserveHolders: Contai
 		}
 
 		let lane = ReserveReleaseLane { asset: what.id.clone(), holder: holder.clone() };
-		Limiter::note(lane, amount).map_err(|error| {
+		Limiter::note(lane.into(), amount).map_err(|error| {
 			tracing::debug!(target: LOG_TARGET, ?what, ?holder, ?error, "Reserve release refused");
 			limit_reached::with(|reached| *reached = true);
 			XcmError::FailedToTransactAsset("flow limit reached")
@@ -79,9 +85,10 @@ impl<Inner, Limiter: FlowLimit<ReserveReleaseLane, u128>, ReserveHolders: Contai
 
 impl<
 		Inner: TransactAsset,
-		Limiter: FlowLimit<ReserveReleaseLane, u128>,
+		Limiter: FlowLimit<Lane, u128>,
 		ReserveHolders: Contains<Location>,
-	> TransactAsset for FlowLimitedTransactor<Inner, Limiter, ReserveHolders>
+		Lane: From<ReserveReleaseLane>,
+	> TransactAsset for FlowLimitedTransactor<Inner, Limiter, ReserveHolders, Lane>
 {
 	fn can_check_in(origin: &Location, what: &Asset, context: &XcmContext) -> XcmResult {
 		Inner::can_check_in(origin, what, context)

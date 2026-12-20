@@ -289,22 +289,6 @@ pub mod pallet {
 		}
 	}
 
-	/// The flows of this pallet that can be limited, see [`Config::FlowLimiter`].
-	///
-	/// Both are per PSM instance, across all its external assets, in units of the internal asset.
-	#[derive(
-		Encode, Decode, DecodeWithMemTracking, MaxEncodedLen, TypeInfo, Clone, PartialEq, Eq, Debug,
-	)]
-	pub enum FlowLane<AssetId> {
-		/// The internal asset minted by [`Pallet::mint`], including the fee.
-		#[codec(index = 0)]
-		Mint(AssetId),
-		/// The internal asset burned by [`Pallet::redeem`], which is the value that leaves the
-		/// reserve.
-		#[codec(index = 1)]
-		Redeem(AssetId),
-	}
-
 	pub(crate) type BalanceOf<T> = <<T as Config>::Fungibles as FungiblesInspect<
 		<T as frame_system::Config>::AccountId,
 	>>::Balance;
@@ -416,7 +400,7 @@ pub mod pallet {
 		type AssetId: Parameter + Member + Clone + MaybeSerializeDeserialize + MaxEncodedLen + Ord;
 
 		/// Limits how much [`Pallet::mint`] and [`Pallet::redeem`] can move per unit of time.
-		type FlowLimiter: FlowLimit<FlowLane<Self::AssetId>, BalanceOf<Self>>;
+		type FlowLimiter: FlowLimit<FlowLane<Self>, BalanceOf<Self>>;
 
 		/// A type representing the weights required by the dispatchables of this pallet.
 		type WeightInfo: WeightInfo;
@@ -472,6 +456,20 @@ pub mod pallet {
 	#[pallet::pallet]
 	#[pallet::storage_version(STORAGE_VERSION)]
 	pub struct Pallet<T>(_);
+
+	/// The flows of this pallet that can be limited, see [`Config::FlowLimiter`].
+	///
+	/// Both are per PSM instance, across all its external assets, in units of the internal asset.
+	#[pallet::composite_enum]
+	pub enum FlowLane<T: Config> {
+		/// The internal asset minted by [`Pallet::mint`], including the fee.
+		#[codec(index = 0)]
+		Mint(T::AssetId),
+		/// The internal asset burned by [`Pallet::redeem`], which is the value that leaves the
+		/// reserve.
+		#[codec(index = 1)]
+		Redeem(T::AssetId),
+	}
 
 	/// A reason for this pallet placing a hold on funds.
 	#[pallet::composite_enum]

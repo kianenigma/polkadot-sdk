@@ -1783,50 +1783,6 @@ impl pallet_psm::Config for Runtime {
 	type BenchmarkHelper = PsmBenchmarkHelper;
 }
 
-/// The lanes of [`FlowLimiter`]: the lanes of every pallet that has its flows limited.
-///
-/// This is to lanes what `RuntimeHoldReason` is to hold reasons. It is written by hand because
-/// `#[pallet::composite_enum]` does not support variants with fields.
-#[derive(
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	MaxEncodedLen,
-	scale_info::TypeInfo,
-	Clone,
-	PartialEq,
-	Eq,
-	Debug,
-)]
-pub enum RuntimeFlowLane {
-	#[codec(index = 0)]
-	Psm(pallet_psm::FlowLane<xcm::v5::Location>),
-	#[codec(index = 1)]
-	Staking(pallet_staking_async::FlowLane),
-	#[codec(index = 2)]
-	NominationPools(pallet_nomination_pools::FlowLane),
-	#[codec(index = 3)]
-	ReserveRelease(xcm_builder::ReserveReleaseLane),
-}
-
-macro_rules! impl_from_lane {
-	($( $variant:ident($lane:ty) ),* $(,)?) => {
-		$(
-			impl From<$lane> for RuntimeFlowLane {
-				fn from(lane: $lane) -> Self {
-					Self::$variant(lane)
-				}
-			}
-		)*
-	};
-}
-impl_from_lane!(
-	Psm(pallet_psm::FlowLane<xcm::v5::Location>),
-	Staking(pallet_staking_async::FlowLane),
-	NominationPools(pallet_nomination_pools::FlowLane),
-	ReserveRelease(xcm_builder::ReserveReleaseLane),
-);
-
 impl pallet_flow_limiter::Config for Runtime {
 	type RuntimeFlowLane = RuntimeFlowLane;
 	type Balance = Balance;

@@ -761,6 +761,21 @@ pub mod pallet {
 		AuthorizeAlias,
 	}
 
+	/// The flows of XCM that can be limited.
+	#[pallet::composite_enum]
+	pub enum FlowLane {
+		/// An asset released from the account of a holder of reserves, see
+		/// [`xcm_builder::FlowLimitedTransactor`].
+		#[codec(index = 0)]
+		ReserveRelease(xcm_builder::ReserveReleaseLane),
+	}
+
+	impl From<xcm_builder::ReserveReleaseLane> for FlowLane {
+		fn from(lane: xcm_builder::ReserveReleaseLane) -> Self {
+			Self::ReserveRelease(lane)
+		}
+	}
+
 	#[pallet::error]
 	pub enum Error<T> {
 		/// The desired destination was unreachable, generally because there is a no way of routing
