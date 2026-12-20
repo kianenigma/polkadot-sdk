@@ -15,87 +15,92 @@
 // See the License for the specific language governing permissions and
 // limitations under the License
 
-use crate::construct_runtime::parse::PalletPath;
+use crate::construct_runtime::Pallet;
 use proc_macro2::{Ident, TokenStream};
-use quote::quote;
+use quote::{format_ident, quote};
 
-pub(crate) fn expand_conversion_fn(
-	composite_name: &str,
-	path: &PalletPath,
-	instance: Option<&Ident>,
-	variant_name: &Ident,
-) -> TokenStream {
-	let composite_name = quote::format_ident!("{}", composite_name);
-	let runtime_composite_name = quote::format_ident!("Runtime{}", composite_name);
-
-	if let Some(inst) = instance {
-		quote! {
-			impl From<#path::#composite_name<#path::#inst>> for #runtime_composite_name {
-				fn from(hr: #path::#composite_name<#path::#inst>) -> Self {
-					#runtime_composite_name::#variant_name(hr)
-				}
-			}
-		}
-	} else {
-		quote! {
-			impl From<#path::#composite_name> for #runtime_composite_name {
-				fn from(hr: #path::#composite_name) -> Self {
-					#runtime_composite_name::#variant_name(hr)
-				}
-			}
-		}
-	}
+/// What an aggregate composite enum derives and implements.
+pub(crate) struct Aggregate {
+	/// The name of the pallet enums, e.g. `HoldReason`. The aggregate is `Runtime` + this.
+	pub name: &'static str,
+	/// The docs of the aggregate.
+	pub doc: &'static str,
+	/// Whether the aggregate is `Copy`, which then needs every pallet enum to be `Copy`.
+	pub copy: bool,
+	/// Whether the aggregate implements `VariantCount`, which then needs every pallet enum to
+	/// implement it, so to have no fields.
+	pub variant_count: bool,
 }
 
-pub(crate) fn expand_variant(
-	composite_name: &str,
-	index: u8,
-	path: &PalletPath,
-	instance: Option<&Ident>,
-	variant_name: &Ident,
+/// Expands the aggregate of the pallet enums `aggregate.name`: one variant per pallet that has
+/// one, at the index of the pallet, and a `From` impl for each.
+pub(crate) fn expand_aggregate(
+	aggregate: Aggregate,
+	runtime: &Ident,
+	pallet_decls: &[Pallet],
+	scrate: &TokenStream,
 ) -> TokenStream {
-	let composite_name = quote::format_ident!("{}", composite_name);
+	let Aggregate { name, doc, copy, variant_count } = aggregate;
+	let composite_name = format_ident!("{}", name);
+	let runtime_composite_name = format_ident!("Runtime{}", name);
 
-	if let Some(inst) = instance {
-		quote! {
+	let mut variants = Vec::new();
+	let mut conversion_fns = Vec::new();
+	let mut variant_counts = Vec::new();
+	for decl in pallet_decls {
+		let Some(part) = decl.find_part(name) else { continue };
+		let variant_name = &decl.name;
+		let path = &decl.path;
+		let index = decl.index;
+
+		let pallet_enum = match (decl.instance.as_ref(), !part.generics.params.is_empty()) {
+			(Some(inst), true) => quote!(#path::#composite_name<#runtime, #path::#inst>),
+			(None, true) => quote!(#path::#composite_name<#runtime>),
+			(Some(inst), false) => quote!(#path::#composite_name<#path::#inst>),
+			// An enum generic over the instance uses the default instance.
+			(None, false) => quote!(#path::#composite_name),
+		};
+
+		variants.push(quote! {
 			#[codec(index = #index)]
-			#variant_name(#path::#composite_name<#path::#inst>),
-		}
-	} else {
-		quote! {
-			#[codec(index = #index)]
-			#variant_name(#path::#composite_name),
-		}
+			#variant_name(#pallet_enum),
+		});
+		conversion_fns.push(quote! {
+			impl From<#pallet_enum> for #runtime_composite_name {
+				fn from(inner: #pallet_enum) -> Self {
+					#runtime_composite_name::#variant_name(inner)
+				}
+			}
+		});
+		variant_counts.push(quote!(<#pallet_enum as #scrate::traits::VariantCount>::VARIANT_COUNT));
 	}
-}
 
-pub(crate) fn expand_variant_count(
-	composite_name: &str,
-	path: &PalletPath,
-	instance: Option<&Ident>,
-) -> TokenStream {
-	let composite_name = quote::format_ident!("{}", composite_name);
+	let copy = copy.then(|| quote!(Copy,));
+	let variant_count = variant_count.then(|| {
+		quote! {
+			impl #scrate::traits::VariantCount for #runtime_composite_name {
+				const VARIANT_COUNT: u32 = 0 #( + #variant_counts )*;
+			}
+		}
+	});
 
-	if let Some(inst) = instance {
-		quote! {
-			#path::#composite_name::<#path::#inst>::VARIANT_COUNT
+	quote! {
+		#[doc = #doc]
+		#[derive(
+			#copy Clone, Eq, PartialEq,
+			#scrate::__private::codec::Encode,
+			#scrate::__private::codec::Decode,
+			#scrate::__private::codec::DecodeWithMemTracking,
+			#scrate::__private::codec::MaxEncodedLen,
+			#scrate::__private::scale_info::TypeInfo,
+			#scrate::__private::Debug,
+		)]
+		pub enum #runtime_composite_name {
+			#( #variants )*
 		}
-	} else {
-		// Wrapped `<`..`>` means: use default type parameter for enum.
-		//
-		// This is used for pallets without instance support or pallets with instance support when
-		// we don't specify instance:
-		//
-		// ```
-		// pub struct Pallet<T, I = ()>{..}
-		//
-		// #[pallet::composite_enum]
-		// pub enum HoldReason<I: 'static = ()> {..}
-		//
-		// Pallet1: pallet_x,  // <- default type parameter
-		// ```
-		quote! {
-			<#path::#composite_name>::VARIANT_COUNT
-		}
+
+		#variant_count
+
+		#( #conversion_fns )*
 	}
 }

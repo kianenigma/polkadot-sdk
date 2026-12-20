@@ -24,9 +24,11 @@ pub fn expand_composites(def: &mut Def) -> TokenStream {
 	let frame_support = &def.frame_support;
 
 	for composite in &def.composites {
+		// An enum with fields has more values than variants, so it is not counted.
+		let Some(variants_count) = composite.variant_count else { continue };
+
 		let name = &composite.ident;
 		let (impl_generics, ty_generics, where_clause) = composite.generics.split_for_impl();
-		let variants_count = composite.variant_count;
 
 		// add `VariantCount` implementation for `composite_enum`
 		expand.extend(quote::quote_spanned!(composite.attr_span =>

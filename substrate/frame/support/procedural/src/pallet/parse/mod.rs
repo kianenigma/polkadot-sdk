@@ -197,6 +197,7 @@ impl Def {
 							) |
 							(CompositeKeyword::HoldReason(_), CompositeKeyword::HoldReason(_)) |
 							(CompositeKeyword::LockId(_), CompositeKeyword::LockId(_)) |
+							(CompositeKeyword::FlowLane(_), CompositeKeyword::FlowLane(_)) |
 							(
 								CompositeKeyword::SlashReason(_),
 								CompositeKeyword::SlashReason(_),

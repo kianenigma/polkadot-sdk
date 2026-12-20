@@ -31,6 +31,7 @@ mod keyword {
 	custom_keyword!(RuntimeHoldReason);
 	custom_keyword!(RuntimeSlashReason);
 	custom_keyword!(RuntimeLockId);
+	custom_keyword!(RuntimeFlowLane);
 	custom_keyword!(RuntimeTask);
 	custom_keyword!(RuntimeViewFunction);
 }
@@ -45,6 +46,7 @@ pub enum RuntimeType {
 	RuntimeHoldReason(keyword::RuntimeHoldReason),
 	RuntimeSlashReason(keyword::RuntimeSlashReason),
 	RuntimeLockId(keyword::RuntimeLockId),
+	RuntimeFlowLane(keyword::RuntimeFlowLane),
 	RuntimeTask(keyword::RuntimeTask),
 	RuntimeViewFunction(keyword::RuntimeViewFunction),
 }
@@ -69,6 +71,8 @@ impl Parse for RuntimeType {
 			Ok(Self::RuntimeSlashReason(input.parse()?))
 		} else if lookahead.peek(keyword::RuntimeLockId) {
 			Ok(Self::RuntimeLockId(input.parse()?))
+		} else if lookahead.peek(keyword::RuntimeFlowLane) {
+			Ok(Self::RuntimeFlowLane(input.parse()?))
 		} else if lookahead.peek(keyword::RuntimeTask) {
 			Ok(Self::RuntimeTask(input.parse()?))
 		} else if lookahead.peek(keyword::RuntimeViewFunction) {
