@@ -776,7 +776,6 @@ parameter_types! {
 }
 
 impl pallet_dap::Config for Runtime {
-	type FlowLimiter = ();
 	type Currency = Balances;
 	type PalletId = DapPalletId;
 	type IssuanceCurve = ();
