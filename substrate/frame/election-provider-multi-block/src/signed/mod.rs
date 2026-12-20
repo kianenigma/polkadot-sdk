@@ -361,13 +361,6 @@ pub mod pallet {
 		/// dictates how many signed solutions we can verify.
 		type MaxSubmissions: Get<u32>;
 
-		/// The ratio of the deposit to return in case a signed account submits a solution via
-		/// [`Pallet::register`], but later calls [`Pallet::bail`].
-		///
-		/// This should be large enough to cover for the deletion cost of possible all pages. To be
-		/// safe, you can put it to 100% to begin with to fully dis-incentivize bailing.
-		type BailoutGraceRatio: Get<Perbill>;
-
 		/// The ratio of the deposit to return in case a signed account is ejected from the queue.
 		///
 		/// This value is assumed to be 100% for accounts that are in the invulnerable list,
@@ -935,8 +928,6 @@ pub mod pallet {
 		Ejected(u32, T::AccountId),
 		/// The given account has been discarded.
 		Discarded(u32, T::AccountId),
-		/// The given account has bailed.
-		Bailed(u32, T::AccountId),
 	}
 
 	#[pallet::error]
@@ -1042,26 +1033,9 @@ pub mod pallet {
 			}
 		}
 
-		/// Retract a submission.
-		///
-		/// A portion of the deposit may be returned, based on the [`Config::EjectGraceRatio`].
-		///
-		/// This will fully remove the solution from storage.
-		#[pallet::weight(SignedWeightsOf::<T>::bail())]
-		#[pallet::call_index(2)]
-		pub fn bail(origin: OriginFor<T>) -> DispatchResultWithPostInfo {
-			let who = ensure_signed(origin)?;
-			ensure!(crate::Pallet::<T>::current_phase().is_signed(), Error::<T>::PhaseNotSigned);
-			let round = Self::current_round();
-			let metadata = Submissions::<T>::take_submission_with_data(round, &who)
-				.ok_or(Error::<T>::NoSubmission)?;
-
-			let deposit = metadata.deposit;
-			Self::settle_deposit(round, &who, deposit, T::BailoutGraceRatio::get());
-			Self::deposit_event(Event::<T>::Bailed(round, who));
-
-			Ok(None.into())
-		}
+		// NOTE: call index 2 was `bail`, which let a submitter withdraw its own submission. It is
+		// removed: a registered submission stays until it is ejected, wins, is slashed, or is
+		// refunded unverified. Do not reuse this index.
 
 		/// Clear the data of a submitter form an old round.
 		///

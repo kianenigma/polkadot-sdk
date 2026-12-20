@@ -365,33 +365,14 @@ mod calls {
 	}
 
 	#[test]
-	fn can_bail_at_a_cost() {
-		ExtBuilder::signed().build_and_execute(|| {
-			roll_to_signed_open();
-			assert_full_snapshot();
-
-			let score = ElectionScore { minimal_stake: 100, ..Default::default() };
-			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(99), score));
-			assert_eq!(balances(99), (95, 5));
-
-			// not submitted, cannot bailout.
-			assert_noop!(SignedPallet::bail(RuntimeOrigin::signed(999)), Error::<T>::NoSubmission);
-
-			// can bail.
-			assert_ok!(SignedPallet::bail(RuntimeOrigin::signed(99)));
-			// 20% of the deposit returned, which is 1, 4 is slashed.
-			assert_eq!(balances(99), (96, 0));
-			assert_no_data_for(0, 99);
-
-			assert_eq!(
-				signed_events(),
-				vec![
-					Event::Registered(0, 99, score),
-					Event::Slashed(0, 99, 4),
-					Event::Bailed(0, 99)
-				]
-			);
-		});
+	fn bail_is_removed_and_its_call_index_is_not_reused() {
+		use codec::Decode;
+		use frame_support::traits::PalletInfoAccess;
+		// call index 2 was `bail`. It no longer decodes, and no other call took its index.
+		let pallet_index = <SignedPallet as PalletInfoAccess>::index() as u8;
+		assert!(RuntimeCall::decode(&mut &[pallet_index, 2][..]).is_err());
+		// the calls around it still decode.
+		assert!(RuntimeCall::decode(&mut &[pallet_index, 3, 0, 0, 0, 0, 0, 0, 0, 0][..]).is_ok());
 	}
 
 	#[test]
@@ -1772,11 +1753,6 @@ mod invulnerables {
 			// THEN only the base charged at registration is held, with no per-page part.
 			assert_eq!(Submissions::<Runtime>::metadata_of(0, 99).unwrap().deposit, 5);
 			assert_eq!(balances(99), (95, 5));
-
-			// AND bailing settles exactly that deposit of 5: `BailoutGraceRatio` (20%) returns 1,
-			// the other 4 are slashed.
-			assert_ok!(SignedPallet::bail(RuntimeOrigin::signed(99)));
-			assert_eq!(balances(99), (96, 0));
 		});
 	}
 

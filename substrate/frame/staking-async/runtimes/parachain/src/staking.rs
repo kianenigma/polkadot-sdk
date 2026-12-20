@@ -215,15 +215,6 @@ parameter_types! {
 	/// Fixed deposit for invulnerable accounts.
 	pub InvulnerableDeposit: Balance = UNITS;
 
-	/// * Polkadot: 10% (more restrictive, don't bail!)
-	/// * Kusama: 25%
-	///
-	/// Reasoning: The weight/fee of the `bail` transaction is already assuming you delete all pages
-	/// of your solution while bailing, and charges you accordingly. So the chain is being
-	/// compensated. The risk would be for an attacker to submit a lot of high score pages, and bail
-	/// at the end to avoid getting slashed.
-	pub BailoutGraceRatio: Perbill = Perbill::from_percent(5);
-
 	/// * Polkadot: 100%
 	/// * Kusama: 100%
 	///
@@ -314,7 +305,6 @@ parameter_types! {
 
 impl multi_block::signed::Config for Runtime {
 	type Currency = Balances;
-	type BailoutGraceRatio = BailoutGraceRatio;
 	type EjectGraceRatio = EjectGraceRatio;
 	type DepositBase = DepositBase;
 	type DepositPerPage = DepositPerPage;

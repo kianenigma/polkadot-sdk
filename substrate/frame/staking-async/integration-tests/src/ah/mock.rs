@@ -439,7 +439,6 @@ parameter_types! {
 impl multi_block::signed::Config for Runtime {
 	type Currency = Balances;
 	type EjectGraceRatio = ();
-	type BailoutGraceRatio = ();
 	type InvulnerableDeposit = ();
 	type DepositBase = DepositBase;
 	type DepositPerPage = DepositPerPage;

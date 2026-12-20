@@ -149,7 +149,6 @@ impl multi_block::verifier::Config for Runtime {
 }
 
 parameter_types! {
-	pub BailoutGraceRatio: Perbill = Perbill::from_percent(50);
 	pub EjectGraceRatio: Perbill = Perbill::from_percent(50);
 	pub DepositBase: Balance = 5 * UNITS;
 	pub DepositPerPage: Balance = 1 * UNITS;
@@ -161,7 +160,6 @@ parameter_types! {
 
 impl multi_block::signed::Config for Runtime {
 	type Currency = Balances;
-	type BailoutGraceRatio = BailoutGraceRatio;
 	type EjectGraceRatio = EjectGraceRatio;
 	type DepositBase = DepositBase;
 	type DepositPerPage = DepositPerPage;
