@@ -177,6 +177,7 @@ fn construct_runtime_final_expansion(
 	let mut hold_reason = None;
 	let mut slash_reason = None;
 	let mut lock_id = None;
+	let mut flow_lane = None;
 	let mut task = None;
 	let mut query = None;
 
@@ -207,16 +208,19 @@ fn construct_runtime_final_expansion(
 					Some(expand::expand_outer_origin(&name, system_pallet, &pallets, &scrate)?);
 			},
 			RuntimeType::RuntimeFreezeReason(_) => {
-				freeze_reason = Some(expand::expand_outer_freeze_reason(&pallets, &scrate));
+				freeze_reason = Some(expand::expand_outer_freeze_reason(&name, &pallets, &scrate));
 			},
 			RuntimeType::RuntimeHoldReason(_) => {
-				hold_reason = Some(expand::expand_outer_hold_reason(&pallets, &scrate));
+				hold_reason = Some(expand::expand_outer_hold_reason(&name, &pallets, &scrate));
 			},
 			RuntimeType::RuntimeSlashReason(_) => {
-				slash_reason = Some(expand::expand_outer_slash_reason(&pallets, &scrate));
+				slash_reason = Some(expand::expand_outer_slash_reason(&name, &pallets, &scrate));
 			},
 			RuntimeType::RuntimeLockId(_) => {
-				lock_id = Some(expand::expand_outer_lock_id(&pallets, &scrate));
+				lock_id = Some(expand::expand_outer_lock_id(&name, &pallets, &scrate));
+			},
+			RuntimeType::RuntimeFlowLane(_) => {
+				flow_lane = Some(expand::expand_outer_flow_lane(&name, &pallets, &scrate));
 			},
 			RuntimeType::RuntimeTask(_) => {
 				task = Some(expand::expand_outer_task(&name, &pallets, &scrate));
@@ -318,6 +322,8 @@ fn construct_runtime_final_expansion(
 		#lock_id
 
 		#slash_reason
+
+		#flow_lane
 
 		#integrity_test
 

@@ -15,10 +15,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use crate::{
-	pallet::{CompositeKeyword, Def},
-	COUNTER,
-};
+use crate::{pallet::Def, COUNTER};
 use syn::spanned::Spanned;
 
 /// Generate the `tt_default_parts` macro.
@@ -59,29 +56,16 @@ pub fn expand_tt_default_parts(def: &mut Def) -> proc_macro2::TokenStream {
 	let validate_unsigned_part =
 		def.validate_unsigned.as_ref().map(|_| quote::quote!(ValidateUnsigned,));
 
-	let freeze_reason_part = def
-		.composites
-		.iter()
-		.any(|c| matches!(c.composite_keyword, CompositeKeyword::FreezeReason(_)))
-		.then_some(quote::quote!(FreezeReason,));
+	let freeze_reason_part = composite_part(def, "FreezeReason", false);
 
-	let hold_reason_part = def
-		.composites
-		.iter()
-		.any(|c| matches!(c.composite_keyword, CompositeKeyword::HoldReason(_)))
-		.then_some(quote::quote!(HoldReason,));
+	let hold_reason_part = composite_part(def, "HoldReason", false);
 
-	let lock_id_part = def
-		.composites
-		.iter()
-		.any(|c| matches!(c.composite_keyword, CompositeKeyword::LockId(_)))
-		.then_some(quote::quote!(LockId,));
+	let lock_id_part = composite_part(def, "LockId", false);
 
-	let slash_reason_part = def
-		.composites
-		.iter()
-		.any(|c| matches!(c.composite_keyword, CompositeKeyword::SlashReason(_)))
-		.then_some(quote::quote!(SlashReason,));
+	let slash_reason_part = composite_part(def, "SlashReason", false);
+
+	let flow_lane_part = composite_part(def, "FlowLane", false);
+	let flow_lane_part_v2 = composite_part(def, "FlowLane", true);
 
 	let call_part_v2 = def.call.as_ref().map(|_| quote::quote!(+ Call));
 
@@ -111,29 +95,13 @@ pub fn expand_tt_default_parts(def: &mut Def) -> proc_macro2::TokenStream {
 	let validate_unsigned_part_v2 =
 		def.validate_unsigned.as_ref().map(|_| quote::quote!(+ ValidateUnsigned));
 
-	let freeze_reason_part_v2 = def
-		.composites
-		.iter()
-		.any(|c| matches!(c.composite_keyword, CompositeKeyword::FreezeReason(_)))
-		.then_some(quote::quote!(+ FreezeReason));
+	let freeze_reason_part_v2 = composite_part(def, "FreezeReason", true);
 
-	let hold_reason_part_v2 = def
-		.composites
-		.iter()
-		.any(|c| matches!(c.composite_keyword, CompositeKeyword::HoldReason(_)))
-		.then_some(quote::quote!(+ HoldReason));
+	let hold_reason_part_v2 = composite_part(def, "HoldReason", true);
 
-	let lock_id_part_v2 = def
-		.composites
-		.iter()
-		.any(|c| matches!(c.composite_keyword, CompositeKeyword::LockId(_)))
-		.then_some(quote::quote!(+ LockId));
+	let lock_id_part_v2 = composite_part(def, "LockId", true);
 
-	let slash_reason_part_v2 = def
-		.composites
-		.iter()
-		.any(|c| matches!(c.composite_keyword, CompositeKeyword::SlashReason(_)))
-		.then_some(quote::quote!(+ SlashReason));
+	let slash_reason_part_v2 = composite_part(def, "SlashReason", true);
 
 	quote::quote!(
 		// This macro follows the conventions as laid out by the `tt-call` crate. It does not
@@ -156,7 +124,7 @@ pub fn expand_tt_default_parts(def: &mut Def) -> proc_macro2::TokenStream {
 						expanded::{
 							Pallet, #call_part #storage_part #event_part #error_part #origin_part #config_part
 							#inherent_part #validate_unsigned_part #freeze_reason_part #task_part
-							#hold_reason_part #lock_id_part #slash_reason_part
+							#hold_reason_part #lock_id_part #slash_reason_part #flow_lane_part
 						}
 					}]
 				}
@@ -205,7 +173,7 @@ pub fn expand_tt_default_parts(def: &mut Def) -> proc_macro2::TokenStream {
 					tokens = [{
 						+ Pallet #call_part_v2 #storage_part_v2 #event_part_v2 #error_part_v2 #origin_part_v2 #config_part_v2
 						#inherent_part_v2 #validate_unsigned_part_v2 #freeze_reason_part_v2 #task_part_v2
-						#hold_reason_part_v2 #lock_id_part_v2 #slash_reason_part_v2
+						#hold_reason_part_v2 #lock_id_part_v2 #slash_reason_part_v2 #flow_lane_part_v2
 					}]
 				}
 			};
@@ -217,4 +185,13 @@ pub fn expand_tt_default_parts(def: &mut Def) -> proc_macro2::TokenStream {
 		#[doc(hidden)]
 		pub mod pallet_definition_exported_by_frame_macro_if_not_found_add_pub_use_pallet_glob {}
 	)
+}
+
+/// The pallet part of the composite enum `name` of the pallet, if it has one: `Name,`, or `+ Name`
+/// for `v2`, with `<T>` if the enum is generic over `T`.
+fn composite_part(def: &Def, name: &str, v2: bool) -> Option<proc_macro2::TokenStream> {
+	let composite = def.composites.iter().find(|c| c.composite_keyword.to_string() == name)?;
+	let name = syn::Ident::new(name, proc_macro2::Span::call_site());
+	let gen = composite.is_generic.then(|| quote::quote!(<T>));
+	Some(if v2 { quote::quote!(+ #name #gen) } else { quote::quote!(#name #gen ,) })
 }
