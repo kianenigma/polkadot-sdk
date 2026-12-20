@@ -397,7 +397,7 @@ pub mod pallet {
 
 		/// Limits how much stake can be withdrawn per unit of time.
 		#[pallet::no_default_bounds]
-		type FlowLimiter: frame_support::traits::FlowLimit<crate::FlowLane, BalanceOf<Self>>;
+		type FlowLimiter: frame_support::traits::FlowLimit<FlowLane, BalanceOf<Self>>;
 
 		/// Maximum allowed era duration in milliseconds.
 		///
@@ -1547,6 +1547,14 @@ pub mod pallet {
 		ValidatorIncentiveWeightMismatch { era: EraIndex },
 		/// Validator incentive transfer from era pot failed.
 		ValidatorIncentiveTransferFailed { era: EraIndex },
+	}
+
+	/// The flows of this pallet that can be limited, see [`Config::FlowLimiter`].
+	#[pallet::composite_enum]
+	pub enum FlowLane {
+		/// The stake that leaves staking when unbonded funds are withdrawn.
+		#[codec(index = 0)]
+		Withdraw,
 	}
 
 	#[pallet::error]

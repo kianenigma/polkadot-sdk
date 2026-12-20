@@ -23,17 +23,21 @@
 //! ## Lanes
 //!
 //! A lane is one direction of one flow of value, for example "minting asset X through the PSM" or
-//! "withdrawing from staking". Each pallet that wants its flows limited declares its own lane
-//! type, which can carry data such as an asset id. The runtime combines them into one
-//! [`Config::RuntimeFlowLane`] type, in the same way hold reasons are combined into one runtime
-//! hold reason. `#[pallet::composite_enum]` only supports variants without fields, so the runtime
-//! writes this type and its `From` impls by hand.
+//! "withdrawing from staking". Each pallet that wants its flows limited declares a
+//! `#[pallet::composite_enum]` named `FlowLane`, which can carry data such as an asset id.
+//! `construct_runtime` combines them into `RuntimeFlowLane`, in the same way hold reasons are
+//! combined into `RuntimeHoldReason`, and the runtime sets it as [`Config::RuntimeFlowLane`].
 //!
 //! A pallet opts in with an associated type and one line where the value moves:
 //!
 //! ```ignore
+//! #[pallet::composite_enum]
+//! pub enum FlowLane<T: Config> {
+//! 	Mint(T::AssetId),
+//! }
+//!
 //! // In the pallet's `Config`:
-//! type FlowLimiter: FlowLimit<FlowLane<Self::AssetId>, BalanceOf<Self>>;
+//! type FlowLimiter: FlowLimit<FlowLane<Self>, BalanceOf<Self>>;
 //!
 //! // In the call, before the value moves:
 //! T::FlowLimiter::note(FlowLane::Mint(asset.clone()), amount)?;
@@ -45,11 +49,12 @@
 //!
 //! ### Adding and changing lanes
 //!
-//! Limits are stored by the encoded lane. Adding a lane, or a pallet with lanes, needs no
-//! migration as long as the existing variants keep their codec index, so every lane type should
-//! set `#[codec(index = ..)]` on its variants. If the encoding of an existing lane changes, by
-//! reordering variants or by changing the type of the data it carries, its limit is no longer
-//! found and the lane is silently not limited until the limit is set again.
+//! Limits are stored by the encoded lane, which starts with the index of the pallet. Adding a
+//! lane, or a pallet with lanes, needs no migration as long as the existing variants keep their
+//! codec index, so every `FlowLane` should set `#[codec(index = ..)]` on its variants. If the
+//! encoding of an existing lane changes, by moving its pallet to another index, by reordering
+//! variants or by changing the type of the data it carries, its limit is no longer found and the
+//! lane is silently not limited until the limit is set again.
 //!
 //! ## Limits
 //!
