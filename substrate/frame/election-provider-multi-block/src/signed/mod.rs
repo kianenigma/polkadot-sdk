@@ -956,11 +956,18 @@ pub mod pallet {
 		PotStillDepleted,
 		/// The page has more voters than a page of the voter snapshot.
 		TooManyVoters,
+		/// The claimed score would be rejected by the verifier: it is not strictly better than the
+		/// minimum score, or than the queued solution.
+		ScoreTooLow,
 	}
 
 	#[pallet::call]
 	impl<T: Config> Pallet<T> {
 		/// Register oneself for an upcoming signed election.
+		///
+		/// The claimed score must be one that the verifier would accept to start verifying:
+		/// strictly better than the minimum score, and than the queued solution if any. Otherwise
+		/// this fails with [`Error::ScoreTooLow`].
 		#[pallet::weight(SignedWeightsOf::<T>::register_eject())]
 		#[pallet::call_index(0)]
 		pub fn register(
@@ -969,6 +976,13 @@ pub mod pallet {
 		) -> DispatchResultWithPostInfo {
 			let who = ensure_signed(origin)?;
 			ensure!(crate::Pallet::<T>::current_phase().is_signed(), Error::<T>::PhaseNotSigned);
+			// a claim that the verifier would reject on `start` can never win.
+			ensure!(
+				<T::Verifier as crate::verifier::Verifier>::ensure_claimed_score_improves(
+					claimed_score
+				),
+				Error::<T>::ScoreTooLow
+			);
 
 			// note: we could already check if this is a duplicate here, but prefer keeping the code
 			// simple for now.

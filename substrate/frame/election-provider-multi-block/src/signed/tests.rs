@@ -152,6 +152,30 @@ mod calls {
 	}
 
 	#[test]
+	fn cannot_register_a_claim_the_verifier_would_reject() {
+		ExtBuilder::signed().build_and_execute(|| {
+			// GIVEN a minimum score of 100.
+			roll_to_signed_open();
+			<VerifierPallet as Verifier>::set_minimum_score(score_from(100));
+
+			// WHEN claims at or below the minimum register
+			// THEN they are refused, and nothing is held.
+			assert_noop!(
+				SignedPallet::register(RuntimeOrigin::signed(99), score_from(99)),
+				Error::<T>::ScoreTooLow
+			);
+			assert_noop!(
+				SignedPallet::register(RuntimeOrigin::signed(99), score_from(100)),
+				Error::<T>::ScoreTooLow
+			);
+			assert_eq!(balances(99), (100, 0));
+
+			// AND a strictly better claim registers.
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(99), score_from(101)));
+		})
+	}
+
+	#[test]
 	fn page_submission_accumulates_fee() {
 		ExtBuilder::signed().build_and_execute(|| {
 			roll_to_signed_open();
