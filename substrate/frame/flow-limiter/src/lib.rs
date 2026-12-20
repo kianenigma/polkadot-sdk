@@ -25,9 +25,9 @@
 //! A lane is one direction of one flow of value, for example "minting asset X through the PSM" or
 //! "withdrawing from staking". Each pallet that wants its flows limited declares its own lane
 //! type, which can carry data such as an asset id. The runtime combines them into one
-//! [`Config::Lane`] type, in the same way hold reasons are combined into one runtime hold reason.
-//! `#[pallet::composite_enum]` only supports variants without fields, so the runtime writes this
-//! type and its `From` impls by hand.
+//! [`Config::RuntimeFlowLane`] type, in the same way hold reasons are combined into one runtime
+//! hold reason. `#[pallet::composite_enum]` only supports variants without fields, so the runtime
+//! writes this type and its `From` impls by hand.
 //!
 //! A pallet opts in with an associated type and one line where the value moves:
 //!
@@ -40,17 +40,27 @@
 //! ```
 //!
 //! The runtime sets `type FlowLimiter = FlowLimiter`, or `()` for no limits. This pallet
-//! implements [`FlowLimit`] for any lane type that converts into [`Config::Lane`].
+//! implements [`FlowLimit`] for any lane type that converts into [`Config::RuntimeFlowLane`], so
+//! a pallet whose lane type is missing from it does not compile with this pallet as its limiter.
+//!
+//! ### Adding and changing lanes
+//!
+//! Limits are stored by the encoded lane. Adding a lane, or a pallet with lanes, needs no
+//! migration as long as the existing variants keep their codec index, so every lane type should
+//! set `#[codec(index = ..)]` on its variants. If the encoding of an existing lane changes, by
+//! reordering variants or by changing the type of the data it carries, its limit is no longer
+//! found and the lane is silently not limited until the limit is set again.
 //!
 //! ## Limits
 //!
 //! Each lane has its own leaky bucket, see [`LaneState`]. A [`Limit`] is a `cap` and a `window`:
 //! at most `cap` can flow at once, and used capacity comes back linearly, all of it within
 //! `window` blocks. Over a period of `t` blocks a lane therefore passes at most
-//! `cap * (1 + t / window)`.
+//! `cap * (1 + t / window)`. Rounding is always against the flow, and does not add up over time.
 //!
 //! Amounts are in the units of whatever flows through the lane. This pallet never converts
-//! between lanes and never reads a price, so that it keeps working when a price is wrong.
+//! between lanes and never reads a price, so that it keeps working when a price is wrong. Lanes
+//! can have different amount types, as long as each converts into [`Config::Balance`].
 //!
 //! Only the limited direction is counted. Value flowing the other way does not give capacity
 //! back.
@@ -74,9 +84,13 @@ use codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use frame_support::{pallet_prelude::*, traits::FlowLimit};
 use scale_info::TypeInfo;
 use sp_runtime::{
-	traits::{AtLeast32BitUnsigned, BlockNumberProvider, CheckedAdd},
-	Perbill,
+	helpers_128bit::multiply_by_rational_with_rounding,
+	traits::{AtLeast32BitUnsigned, BlockNumberProvider, Zero},
+	Rounding, SaturatedConversion,
 };
+
+#[cfg(test)]
+mod tests;
 
 pub use pallet::*;
 
@@ -111,31 +125,66 @@ pub struct Limit<Balance, BlockNumber> {
 }
 
 /// The limit of a lane and how much of it is used.
+///
+/// What is in use at block `now` is [`Self::noted`] minus what came back since [`Self::since`],
+/// which is `cap * (now - since) / window` rounded down. [`Self::since`] only moves when the lane
+/// is found empty, so this rounding happens once on the whole period and does not add up, however
+/// often the lane is used.
 #[derive(Encode, Decode, MaxEncodedLen, TypeInfo, Clone, Copy, PartialEq, Eq, Debug)]
 pub struct LaneState<Balance, BlockNumber> {
 	/// The limit of the lane.
 	pub limit: Limit<Balance, BlockNumber>,
-	/// How much of [`Limit::cap`] was used as of [`Self::updated`].
-	pub used: Balance,
-	/// The block in which [`Self::used`] was last updated.
-	pub updated: BlockNumber,
+	/// Everything that was noted since [`Self::since`].
+	pub noted: Balance,
+	/// The block in which the lane was last found empty.
+	pub since: BlockNumber,
 }
 
 impl<Balance: AtLeast32BitUnsigned + Copy, BlockNumber: AtLeast32BitUnsigned + Copy>
 	LaneState<Balance, BlockNumber>
 {
-	/// Give back the capacity that became available between [`Self::updated`] and `now`.
-	///
-	/// Rounds down, so a lane never gets more capacity back than it should.
-	fn leak(&mut self, now: BlockNumber) {
-		let elapsed = now.saturating_sub(self.updated);
-		let leaked = if elapsed >= self.limit.window {
-			self.used
-		} else {
-			Perbill::from_rational(elapsed, self.limit.window).mul_floor(self.limit.cap)
-		};
-		self.used = self.used.saturating_sub(leaked);
-		self.updated = now;
+	/// A lane with `limit` that is empty at `now`.
+	pub fn new(limit: Limit<Balance, BlockNumber>, now: BlockNumber) -> Self {
+		Self { limit, noted: Zero::zero(), since: now }
+	}
+
+	/// How much of [`Limit::cap`] is in use at `now`.
+	pub fn used(&self, now: BlockNumber) -> Balance {
+		let elapsed = now.saturating_sub(self.since);
+		// `None` is a result that does not fit in 128 bits, which is more than can be in use.
+		let back = multiply_by_rational_with_rounding(
+			self.limit.cap.saturated_into(),
+			elapsed.saturated_into(),
+			self.limit.window.saturated_into(),
+			Rounding::Down,
+		)
+		.map_or_else(Balance::max_value, |back| back.saturated_into());
+		self.noted.saturating_sub(back)
+	}
+
+	/// Note `amount` at `now`. Fails, without changing anything, if `amount` does not fit in what
+	/// is left of [`Limit::cap`].
+	pub fn try_note(&mut self, now: BlockNumber, amount: Balance) -> Result<(), ()> {
+		let used = self.used(now);
+		let new_used = used.checked_add(&amount).filter(|u| *u <= self.limit.cap).ok_or(())?;
+
+		match self.noted.checked_add(&amount) {
+			Some(noted) if !used.is_zero() => self.noted = noted,
+			// The lane is empty, so nothing is lost by counting from `now`. This is also the way
+			// out if `noted` overflows, at the cost of one more rounding.
+			_ => {
+				self.noted = new_used;
+				self.since = now;
+			},
+		}
+		Ok(())
+	}
+
+	/// Replace the limit at `now`, keeping what is in use.
+	pub fn set_limit(&mut self, now: BlockNumber, limit: Limit<Balance, BlockNumber>) {
+		self.noted = self.used(now);
+		self.since = now;
+		self.limit = limit;
 	}
 }
 
@@ -149,11 +198,12 @@ pub mod pallet {
 
 	#[pallet::config]
 	pub trait Config: frame_system::Config<RuntimeEvent: From<Event<Self>>> {
-		/// Identifies a lane. Every lane type used with this pallet must convert into it.
-		type Lane: Parameter + Member + MaxEncodedLen;
+		/// All the lanes of the runtime. Every lane type used with this pallet must convert into
+		/// it.
+		type RuntimeFlowLane: Parameter + Member + MaxEncodedLen;
 
 		/// The amount that flows through a lane. Every amount type used with this pallet must
-		/// convert into it.
+		/// convert into it, so this should be the widest balance type of the runtime.
 		type Balance: Parameter + Member + AtLeast32BitUnsigned + Copy + MaxEncodedLen;
 
 		/// Provides the block number that [`Limit::window`] is measured in.
@@ -168,13 +218,13 @@ pub mod pallet {
 
 	/// The lanes that have a limit.
 	#[pallet::storage]
-	pub type Lanes<T: Config> = StorageMap<_, Blake2_128Concat, T::Lane, LaneStateOf<T>>;
+	pub type Lanes<T: Config> = StorageMap<_, Blake2_128Concat, T::RuntimeFlowLane, LaneStateOf<T>>;
 
 	#[pallet::event]
 	#[pallet::generate_deposit(pub(super) fn deposit_event)]
 	pub enum Event<T: Config> {
 		/// The limit of a lane was set, or removed if `limit` is `None`.
-		LimitSet { lane: T::Lane, limit: Option<LimitOf<T>> },
+		LimitSet { lane: T::RuntimeFlowLane, limit: Option<LimitOf<T>> },
 	}
 
 	#[pallet::error]
@@ -194,7 +244,7 @@ pub mod pallet {
 		#[pallet::weight(T::DbWeight::get().reads_writes(1, 1))]
 		pub fn set_limit(
 			origin: OriginFor<T>,
-			lane: Box<T::Lane>,
+			lane: Box<T::RuntimeFlowLane>,
 			limit: Option<LimitOf<T>>,
 		) -> DispatchResult {
 			T::AdminOrigin::ensure_origin(origin)?;
@@ -204,14 +254,8 @@ pub mod pallet {
 					ensure!(!limit.window.is_zero(), Error::<T>::ZeroWindow);
 					let now = T::BlockNumberProvider::current_block_number();
 					Lanes::<T>::mutate(&*lane, |state| match state {
-						Some(state) => {
-							// Settle what leaked under the old limit before the new one applies.
-							state.leak(now);
-							state.limit = limit;
-						},
-						None => {
-							*state = Some(LaneState { limit, used: Zero::zero(), updated: now })
-						},
+						Some(state) => state.set_limit(now, limit),
+						None => *state = Some(LaneState::new(limit, now)),
 					});
 				},
 				None => Lanes::<T>::remove(&*lane),
@@ -224,15 +268,12 @@ pub mod pallet {
 
 	impl<T: Config> Pallet<T> {
 		/// Note that `amount` is about to flow through `lane`, see [`FlowLimit::note`].
-		pub fn do_note(lane: T::Lane, amount: T::Balance) -> DispatchResult {
+		pub fn do_note(lane: T::RuntimeFlowLane, amount: T::Balance) -> DispatchResult {
 			let Some(mut state) = Lanes::<T>::get(&lane) else { return Ok(()) };
 
-			state.leak(T::BlockNumberProvider::current_block_number());
-			state.used = state
-				.used
-				.checked_add(&amount)
-				.filter(|used| *used <= state.limit.cap)
-				.ok_or(Error::<T>::LimitReached)?;
+			state
+				.try_note(T::BlockNumberProvider::current_block_number(), amount)
+				.map_err(|()| Error::<T>::LimitReached)?;
 
 			Lanes::<T>::insert(&lane, state);
 			Ok(())
@@ -240,7 +281,7 @@ pub mod pallet {
 	}
 }
 
-impl<T: Config, Lane: Into<T::Lane>, Amount: Into<T::Balance>> FlowLimit<Lane, Amount>
+impl<T: Config, Lane: Into<T::RuntimeFlowLane>, Amount: Into<T::Balance>> FlowLimit<Lane, Amount>
 	for Pallet<T>
 {
 	fn note(lane: Lane, amount: Amount) -> DispatchResult {
