@@ -403,7 +403,7 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 
 		collection_details.attributes.saturating_dec();
 
-		Self::return_attribute_deposit(&mut collection_details, &namespace, deposit);
+		Self::return_deposit(&mut collection_details, deposit.account, deposit.amount);
 
 		Collection::<T, I>::insert(collection, &collection_details);
 		Self::deposit_event(Event::AttributeCleared { collection, maybe_item, key, namespace });
@@ -509,28 +509,6 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 			});
 			Ok(())
 		})
-	}
-
-	/// Returns the `deposit` of an attribute in the given `namespace` to the account that paid it.
-	///
-	/// The caller has to store the updated `collection_details`.
-	fn return_attribute_deposit(
-		collection_details: &mut CollectionDetailsFor<T, I>,
-		namespace: &AttributeNamespace<T::AccountId>,
-		deposit: AttributeDepositOf<T, I>,
-	) {
-		match deposit.account {
-			Some(depositor) => {
-				T::Currency::unreserve(&depositor, deposit.amount);
-			},
-			// NOTE: in the CollectionOwner namespace if the depositor is `None` that means the
-			// deposit was paid by the collection's owner and is part of `owner_deposit`.
-			None if *namespace == AttributeNamespace::CollectionOwner => {
-				collection_details.owner_deposit.saturating_reduce(deposit.amount);
-				T::Currency::unreserve(&collection_details.owner, deposit.amount);
-			},
-			None => (),
-		}
 	}
 
 	/// A helper method to check whether an attribute namespace is valid.

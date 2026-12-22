@@ -146,10 +146,6 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 		let mut collection_details =
 			Collection::<T, I>::get(&collection).ok_or(Error::<T, I>::UnknownCollection)?;
 
-		let is_in_owner_deposit = metadata.deposit.account.is_none();
-		let depositor_account =
-			metadata.deposit.account.unwrap_or(collection_details.owner.clone());
-
 		// NOTE: if the item was previously burned, the ItemConfigOf record might not exist
 		let is_locked = Self::get_item_config(&collection, &item)
 			.map_or(false, |c| c.has_disabled_setting(ItemSetting::UnlockedMetadata));
@@ -157,11 +153,11 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 		ensure!(is_root || !is_locked, Error::<T, I>::LockedItemMetadata);
 
 		collection_details.item_metadatas.saturating_dec();
-		T::Currency::unreserve(&depositor_account, metadata.deposit.amount);
-
-		if is_in_owner_deposit {
-			collection_details.owner_deposit.saturating_reduce(metadata.deposit.amount);
-		}
+		Self::return_deposit(
+			&mut collection_details,
+			metadata.deposit.account,
+			metadata.deposit.amount,
+		);
 
 		Collection::<T, I>::insert(&collection, &collection_details);
 		Self::deposit_event(Event::ItemMetadataCleared { collection, item });
