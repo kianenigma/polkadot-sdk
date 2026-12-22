@@ -4361,3 +4361,158 @@ fn clear_collection_metadata_works() {
 		assert_eq!(Balances::reserved_balance(&account(1)), 10);
 	});
 }
+
+/// Checks that `owner_deposit` is `expected`, and that it is the sum of the collection deposit and
+/// all attribute and item metadata deposits without a recorded depositor.
+#[track_caller]
+fn assert_owner_deposit(collection: u32, expected: u64) {
+	let attributes: u64 = Attribute::<Test>::iter_prefix_values((collection,))
+		.filter(|(_, deposit)| deposit.account.is_none())
+		.map(|(_, deposit)| deposit.amount)
+		.sum();
+	let metadata: u64 = ItemMetadataOf::<Test>::iter_prefix_values(collection)
+		.filter(|metadata| metadata.deposit.account.is_none())
+		.map(|metadata| metadata.deposit.amount)
+		.sum();
+	let collection_deposit: u64 = <Test as Config>::CollectionDeposit::get();
+
+	let owner_deposit = Collection::<Test>::get(collection).unwrap().owner_deposit;
+	assert_eq!(owner_deposit, collection_deposit + attributes + metadata);
+	assert_eq!(owner_deposit, expected);
+}
+
+/// Creates a collection owned by account 1, with an item owned by account 2.
+fn collection_with_item() {
+	Balances::make_free_balance_be(&account(1), 100);
+	Balances::make_free_balance_be(&account(2), 100);
+	assert_ok!(Nfts::create(
+		RuntimeOrigin::signed(account(1)),
+		account(1),
+		collection_config_with_all_settings_enabled()
+	));
+	assert_ok!(Nfts::mint(RuntimeOrigin::signed(account(1)), 0, 0, account(2), None));
+	assert_owner_deposit(0, 2);
+}
+
+#[test]
+fn owner_deposit_follows_attribute_depositor() {
+	new_test_ext().execute_with(|| {
+		// Given
+		collection_with_item();
+		let set_attribute = |depositor, value| {
+			Nfts::do_set_attribute(
+				account(1),
+				0,
+				Some(0),
+				AttributeNamespace::CollectionOwner,
+				bvec![0],
+				value,
+				depositor,
+			)
+		};
+
+		// When the owner pays, then the deposit is included.
+		assert_ok!(set_attribute(account(1), bvec![0]));
+		assert_owner_deposit(0, 2 + 3);
+		assert_eq!(Balances::reserved_balance(&account(1)), 1 + 2 + 3);
+		assert_eq!(Balances::reserved_balance(&account(2)), 0);
+
+		// When another account pays, then it is no longer included.
+		assert_ok!(set_attribute(account(2), bvec![0; 2]));
+		assert_owner_deposit(0, 2);
+		assert_eq!(Balances::reserved_balance(&account(1)), 1 + 2);
+		assert_eq!(Balances::reserved_balance(&account(2)), 4);
+
+		// When the owner pays again, then only the new deposit is included.
+		assert_ok!(set_attribute(account(1), bvec![0; 3]));
+		assert_owner_deposit(0, 2 + 5);
+		assert_eq!(Balances::reserved_balance(&account(1)), 1 + 2 + 5);
+		assert_eq!(Balances::reserved_balance(&account(2)), 0);
+	});
+}
+
+#[test]
+fn owner_deposit_follows_item_metadata_depositor() {
+	new_test_ext().execute_with(|| {
+		// Given
+		collection_with_item();
+		let set_metadata =
+			|depositor, data| Nfts::do_set_item_metadata(Some(account(1)), 0, 0, data, depositor);
+
+		// When the owner pays, then the deposit is included.
+		assert_ok!(set_metadata(None, bvec![0]));
+		assert_owner_deposit(0, 2 + 2);
+		assert_eq!(Balances::reserved_balance(&account(1)), 1 + 2 + 2);
+		assert_eq!(Balances::reserved_balance(&account(2)), 0);
+
+		// When another account pays, then it is no longer included.
+		assert_ok!(set_metadata(Some(account(2)), bvec![0; 2]));
+		assert_owner_deposit(0, 2);
+		assert_eq!(Balances::reserved_balance(&account(1)), 1 + 2);
+		assert_eq!(Balances::reserved_balance(&account(2)), 3);
+
+		// When the owner pays again, then only the new deposit is included.
+		assert_ok!(set_metadata(None, bvec![0; 3]));
+		assert_owner_deposit(0, 2 + 4);
+		assert_eq!(Balances::reserved_balance(&account(1)), 1 + 2 + 4);
+		assert_eq!(Balances::reserved_balance(&account(2)), 0);
+	});
+}
+
+#[test]
+fn owner_deposit_excludes_recorded_depositor_that_is_the_owner() {
+	new_test_ext().execute_with(|| {
+		// Given a collection whose owner is also the recorded depositor of an attribute and of the
+		// metadata of two items.
+		collection_with_item();
+		assert_ok!(Nfts::mint(RuntimeOrigin::signed(account(1)), 0, 1, account(2), None));
+		assert_ok!(Nfts::do_set_attribute(
+			account(1),
+			0,
+			Some(0),
+			AttributeNamespace::CollectionOwner,
+			bvec![0],
+			bvec![0],
+			account(2),
+		));
+		for item in 0..2 {
+			assert_ok!(Nfts::do_set_item_metadata(
+				Some(account(1)),
+				0,
+				item,
+				bvec![0],
+				Some(account(2))
+			));
+		}
+		assert_ok!(Nfts::force_collection_owner(RuntimeOrigin::root(), 0, account(2)));
+		assert_owner_deposit(0, 2);
+		assert_eq!(Balances::reserved_balance(&account(2)), 2 + 3 + 2 + 2);
+
+		// When the owner updates the attribute, then its deposit becomes included.
+		assert_ok!(Nfts::do_set_attribute(
+			account(1),
+			0,
+			Some(0),
+			AttributeNamespace::CollectionOwner,
+			bvec![0],
+			bvec![0],
+			account(2),
+		));
+		assert_owner_deposit(0, 2 + 3);
+		assert_eq!(Balances::reserved_balance(&account(2)), 2 + 3 + 2 + 2);
+
+		// When the metadata is removed, then `owner_deposit` does not change.
+		assert_ok!(Nfts::clear_metadata(RuntimeOrigin::signed(account(1)), 0, 0));
+		assert_owner_deposit(0, 2 + 3);
+		assert_ok!(Nfts::burn(RuntimeOrigin::signed(account(2)), 0, 1));
+		assert_owner_deposit(0, 2 + 3);
+		assert_eq!(Balances::reserved_balance(&account(2)), 2 + 3);
+
+		// When the collection is destroyed, then every deposit is returned.
+		assert_ok!(Nfts::burn(RuntimeOrigin::signed(account(2)), 0, 0));
+		let witness = Nfts::get_destroy_witness(&0).unwrap();
+		assert_ok!(Nfts::destroy(RuntimeOrigin::signed(account(2)), 0, witness));
+		assert_eq!(Balances::reserved_balance(&account(1)), 0);
+		assert_eq!(Balances::reserved_balance(&account(2)), 0);
+	});
+}

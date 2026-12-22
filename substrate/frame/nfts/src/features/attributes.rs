@@ -112,13 +112,14 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 			is_collection_owner_namespace && collection_details.owner == depositor;
 
 		// NOTE: in the CollectionOwner namespace if the depositor is `None` that means the deposit
-		// was paid by the collection's owner.
-		let old_depositor =
-			if is_collection_owner_namespace && old_deposit.account.is_none() && attribute_exists {
-				Some(collection_details.owner.clone())
-			} else {
-				old_deposit.account
-			};
+		// was paid by the collection's owner and is part of `owner_deposit`.
+		let is_old_deposit_in_owner_deposit =
+			is_collection_owner_namespace && old_deposit.account.is_none() && attribute_exists;
+		let old_depositor = if is_old_deposit_in_owner_deposit {
+			Some(collection_details.owner.clone())
+		} else {
+			old_deposit.account
+		};
 		let depositor_has_changed = old_depositor != Some(depositor.clone());
 
 		// NOTE: when we transfer an item, we don't move attributes in the ItemOwner namespace.
@@ -135,10 +136,10 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 			T::Currency::unreserve(&depositor, old_deposit.amount - deposit);
 		}
 
+		if is_old_deposit_in_owner_deposit {
+			collection_details.owner_deposit.saturating_reduce(old_deposit.amount);
+		}
 		if is_depositor_collection_owner {
-			if !depositor_has_changed {
-				collection_details.owner_deposit.saturating_reduce(old_deposit.amount);
-			}
 			collection_details.owner_deposit.saturating_accrue(deposit);
 		}
 
