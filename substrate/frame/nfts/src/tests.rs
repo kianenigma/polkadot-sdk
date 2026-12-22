@@ -4516,3 +4516,86 @@ fn owner_deposit_excludes_recorded_depositor_that_is_the_owner() {
 		assert_eq!(Balances::reserved_balance(&account(2)), 0);
 	});
 }
+
+#[test]
+fn cancel_item_attributes_approval_returns_deposits_to_depositors() {
+	new_test_ext().execute_with(|| {
+		// Given a delegate with two attributes, one paid by the item owner and one by the delegate.
+		collection_with_item();
+		let delegate = account(3);
+		Balances::make_free_balance_be(&delegate, 100);
+		assert_ok!(Nfts::approve_item_attributes(
+			RuntimeOrigin::signed(account(2)),
+			0,
+			0,
+			delegate.clone()
+		));
+		for (key, value, depositor) in
+			[(bvec![0], bvec![0], account(2)), (bvec![1], bvec![0; 5], delegate.clone())]
+		{
+			assert_ok!(Nfts::do_set_attribute(
+				delegate.clone(),
+				0,
+				Some(0),
+				AttributeNamespace::Account(delegate.clone()),
+				key,
+				value,
+				depositor,
+			));
+		}
+		assert_eq!(Balances::reserved_balance(&account(2)), 3);
+		assert_eq!(Balances::reserved_balance(&delegate), 7);
+		assert_ok!(Balances::reserve(&delegate, 10));
+
+		// When
+		assert_ok!(Nfts::cancel_item_attributes_approval(
+			RuntimeOrigin::signed(account(2)),
+			0,
+			0,
+			delegate.clone(),
+			CancelAttributesApprovalWitness { account_attributes: 2 },
+		));
+
+		// Then both get back what they paid.
+		assert_eq!(Balances::reserved_balance(&account(2)), 0);
+		assert_eq!(Balances::reserved_balance(&delegate), 10);
+		assert_owner_deposit(0, 2);
+	});
+}
+
+#[test]
+fn force_set_attribute_returns_the_old_deposit() {
+	for depositor in [account(1), account(2)] {
+		for set_as in [None, Some(account(1)), Some(account(2))] {
+			new_test_ext().execute_with(|| {
+				// Given an attribute with a deposit.
+				collection_with_item();
+				assert_ok!(Nfts::do_set_attribute(
+					account(1),
+					0,
+					Some(0),
+					AttributeNamespace::CollectionOwner,
+					bvec![0],
+					bvec![0],
+					depositor.clone(),
+				));
+
+				// When
+				assert_ok!(Nfts::force_set_attribute(
+					RuntimeOrigin::root(),
+					set_as,
+					0,
+					Some(0),
+					AttributeNamespace::CollectionOwner,
+					bvec![0],
+					bvec![1],
+				));
+
+				// Then only the collection and the item deposit are left.
+				assert_owner_deposit(0, 2);
+				assert_eq!(Balances::reserved_balance(&account(1)), 1 + 2);
+				assert_eq!(Balances::reserved_balance(&account(2)), 0);
+			});
+		}
+	}
+}

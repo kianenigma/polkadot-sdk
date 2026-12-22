@@ -163,6 +163,8 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 	/// performing the deposit checks. It bypasses the deposit requirement and should only be used
 	/// in specific situations where deposit checks are not necessary or handled separately.
 	///
+	/// No deposit is taken. If the attribute already exists, its deposit is returned.
+	///
 	/// - `set_as`: The account that would normally pay for the deposit.
 	/// - `collection`: The identifier of the collection to which the item belongs, or the
 	///   collection itself if setting a collection attribute.
@@ -187,11 +189,7 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 
 		let attribute = Attribute::<T, I>::get((collection, maybe_item, &namespace, &key));
 		if let Some((_, deposit)) = attribute {
-			if deposit.account != set_as && deposit.amount != Zero::zero() {
-				if let Some(deposit_account) = deposit.account {
-					T::Currency::unreserve(&deposit_account, deposit.amount);
-				}
-			}
+			Self::return_attribute_deposit(&mut collection_details, &namespace, deposit);
 		} else {
 			collection_details.attributes.saturating_inc();
 		}
@@ -403,16 +401,7 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 
 		collection_details.attributes.saturating_dec();
 
-		match deposit.account {
-			Some(deposit_account) => {
-				T::Currency::unreserve(&deposit_account, deposit.amount);
-			},
-			None if namespace == AttributeNamespace::CollectionOwner => {
-				collection_details.owner_deposit.saturating_reduce(deposit.amount);
-				T::Currency::unreserve(&collection_details.owner, deposit.amount);
-			},
-			_ => (),
-		}
+		Self::return_attribute_deposit(&mut collection_details, &namespace, deposit);
 
 		Collection::<T, I>::insert(collection, &collection_details);
 		Self::deposit_event(Event::AttributeCleared { collection, maybe_item, key, namespace });
@@ -459,9 +448,9 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 	///
 	/// This function allows the owner of an item to cancel the approval of a delegate to set
 	/// attributes in the `Account(delegate)` namespace. The delegate's approval is removed, in
-	/// addition to attributes the `delegate` previously created, and any unreserved deposit
-	/// is returned. The number of attributes that the delegate has set for the item must
-	/// not exceed the `account_attributes` provided in the `witness`.
+	/// addition to attributes the `delegate` previously created, and every deposit is returned to
+	/// the account that paid it. The number of attributes that the delegate has set for the item
+	/// must not exceed the `account_attributes` provided in the `witness`.
 	/// This function is used to prevent unintended or malicious cancellations.
 	///
 	/// On error the storage may be left changed: attributes are removed before the witness check
@@ -493,7 +482,6 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 			approvals.remove(&delegate);
 
 			let mut attributes: u32 = 0;
-			let mut deposited: DepositBalanceOf<T, I> = Zero::zero();
 			for (_, (_, deposit)) in Attribute::<T, I>::drain_prefix((
 				&collection,
 				Some(item),
@@ -501,7 +489,9 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 			)) {
 				attributes.saturating_inc();
 				ensure!(attributes <= witness.account_attributes, Error::<T, I>::BadWitness);
-				deposited = deposited.saturating_add(deposit.amount);
+				if let Some(depositor) = deposit.account {
+					T::Currency::unreserve(&depositor, deposit.amount);
+				}
 			}
 
 			Collection::<T, I>::mutate(collection, |maybe_details| {
@@ -510,10 +500,6 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 				}
 			});
 
-			if !deposited.is_zero() {
-				T::Currency::unreserve(&delegate, deposited);
-			}
-
 			Self::deposit_event(Event::ItemAttributesApprovalRemoved {
 				collection,
 				item,
@@ -521,6 +507,28 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 			});
 			Ok(())
 		})
+	}
+
+	/// Returns the `deposit` of an attribute in the given `namespace` to the account that paid it.
+	///
+	/// The caller has to store the updated `collection_details`.
+	fn return_attribute_deposit(
+		collection_details: &mut CollectionDetailsFor<T, I>,
+		namespace: &AttributeNamespace<T::AccountId>,
+		deposit: AttributeDepositOf<T, I>,
+	) {
+		match deposit.account {
+			Some(depositor) => {
+				T::Currency::unreserve(&depositor, deposit.amount);
+			},
+			// NOTE: in the CollectionOwner namespace if the depositor is `None` that means the
+			// deposit was paid by the collection's owner and is part of `owner_deposit`.
+			None if *namespace == AttributeNamespace::CollectionOwner => {
+				collection_details.owner_deposit.saturating_reduce(deposit.amount);
+				T::Currency::unreserve(&collection_details.owner, deposit.amount);
+			},
+			None => (),
+		}
 	}
 
 	/// A helper method to check whether an attribute namespace is valid.

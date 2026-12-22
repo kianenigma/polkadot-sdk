@@ -524,6 +524,16 @@ benchmarks_instance_pallet! {
 
 		let (collection, caller, _) = create_collection::<T, I>();
 		let (item, ..) = mint_item::<T, I>(0);
+		// The attribute exists, and its deposit is returned to a third party.
+		assert_ok!(Nfts::<T, I>::do_set_attribute(
+			caller.clone(),
+			collection,
+			Some(item),
+			AttributeNamespace::CollectionOwner,
+			key.clone(),
+			value.clone(),
+			funded_account::<T, I>("attribute_depositor", 0),
+		));
 	}: _(SystemOrigin::Root, Some(caller), collection, Some(item), AttributeNamespace::CollectionOwner, key.clone(), value.clone())
 	verify {
 		assert_last_event::<T, I>(
@@ -585,17 +595,18 @@ benchmarks_instance_pallet! {
 			item,
 			target_lookup.clone(),
 		)?;
-		T::Currency::make_free_balance_be(&target, DepositBalanceOf::<T, I>::max_value());
 		let value: BoundedVec<_, _> = vec![0u8; T::ValueLimit::get() as usize].try_into().unwrap();
 		for i in 0..n {
 			let key = make_filled_vec(i as u16, T::KeyLimit::get() as usize);
-			Nfts::<T, I>::set_attribute(
-				SystemOrigin::Signed(target.clone()).into(),
-				T::Helper::collection(0),
+			// Worst case: every attribute has another depositor.
+			Nfts::<T, I>::do_set_attribute(
+				target.clone(),
+				collection,
 				Some(item),
 				AttributeNamespace::Account(target.clone()),
 				key.try_into().unwrap(),
 				value.clone(),
+				funded_account::<T, I>("attribute_depositor", i),
 			)?;
 		}
 		let witness = CancelAttributesApprovalWitness { account_attributes: n };
