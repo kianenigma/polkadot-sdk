@@ -163,8 +163,6 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 	/// performing the deposit checks. It bypasses the deposit requirement and should only be used
 	/// in specific situations where deposit checks are not necessary or handled separately.
 	///
-	/// No deposit is taken. If the attribute already exists, its deposit is returned.
-	///
 	/// - `set_as`: The account that would normally pay for the deposit.
 	/// - `collection`: The identifier of the collection to which the item belongs, or the
 	///   collection itself if setting a collection attribute.
@@ -189,7 +187,11 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 
 		let attribute = Attribute::<T, I>::get((collection, maybe_item, &namespace, &key));
 		if let Some((_, deposit)) = attribute {
-			Self::return_attribute_deposit(&mut collection_details, &namespace, deposit);
+			if deposit.account != set_as && deposit.amount != Zero::zero() {
+				if let Some(deposit_account) = deposit.account {
+					T::Currency::unreserve(&deposit_account, deposit.amount);
+				}
+			}
 		} else {
 			collection_details.attributes.saturating_inc();
 		}

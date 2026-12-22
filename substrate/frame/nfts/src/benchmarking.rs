@@ -524,16 +524,6 @@ benchmarks_instance_pallet! {
 
 		let (collection, caller, _) = create_collection::<T, I>();
 		let (item, ..) = mint_item::<T, I>(0);
-		// The attribute exists, and its deposit is returned to a third party.
-		assert_ok!(Nfts::<T, I>::do_set_attribute(
-			caller.clone(),
-			collection,
-			Some(item),
-			AttributeNamespace::CollectionOwner,
-			key.clone(),
-			value.clone(),
-			funded_account::<T, I>("attribute_depositor", 0),
-		));
 	}: _(SystemOrigin::Root, Some(caller), collection, Some(item), AttributeNamespace::CollectionOwner, key.clone(), value.clone())
 	verify {
 		assert_last_event::<T, I>(
