@@ -270,6 +270,7 @@ pub fn new_test_ext() -> sp_io::TestExternalities {
 impl frame_system::Config for Test {
 	type Block = Block;
 	type AccountData = AccountData<u64>;
+	type ReferenceNaming = (Balances, Session);
 	type RuntimeEvent = RuntimeEvent;
 }
 

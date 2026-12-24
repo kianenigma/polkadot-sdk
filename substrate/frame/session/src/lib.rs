@@ -131,8 +131,8 @@ use frame_support::{
 	ensure,
 	traits::{
 		fungible::{hold::Mutate as HoldMutate, Inspect, InspectHold, Mutate},
-		AccountReference, Defensive, EstimateNextNewSession, EstimateNextSessionRotation,
-		FindAuthor, Get, OneSessionHandler, ValidatorRegistration, ValidatorSet,
+		Defensive, EstimateNextNewSession, EstimateNextSessionRotation, FindAuthor, Get,
+		OneSessionHandler, ValidatorRegistration, ValidatorSet,
 	},
 	weights::Weight,
 	Parameter,
@@ -491,7 +491,10 @@ pub trait SessionInterface {
 #[frame_support::pallet]
 pub mod pallet {
 	use super::*;
-	use frame_support::{pallet_prelude::*, traits::ReferenceKind};
+	use frame_support::{
+		pallet_prelude::*,
+		traits::{AccountReference, ReferenceKind},
+	};
 	use frame_system::pallet_prelude::*;
 
 	/// The in-code storage version.
@@ -599,14 +602,17 @@ pub mod pallet {
 				if frame_system::Pallet::<T>::add_reference(&account, ReferenceReason::Keys)
 					.is_err()
 				{
-					// This will leak a provider reference, however it only happens once (at
-					// genesis) so it's really not a big deal and we assume that the user wants to
-					// do this since it's the only way a non-endowed account can contain a session
-					// key.
-					#[allow(deprecated)]
-					frame_system::Pallet::<T>::inc_providers(&account);
+					// The account does not exist, and we assume that the user wants it to, since
+					// this is the only way a non-endowed account can contain a session key. It then
+					// exists forever. This only happens once (at genesis) so it's really not a big
+					// deal.
+					frame_system::Pallet::<T>::add_reference(
+						&account,
+						ReferenceReason::GenesisAccount,
+					)
+					.expect("a provider can always be added; qed");
 					frame_system::Pallet::<T>::add_reference(&account, ReferenceReason::Keys)
-						.expect("account has a provider; qed");
+						.expect("the account exists; qed");
 				}
 			}
 
@@ -646,18 +652,22 @@ pub mod pallet {
 		Keys,
 	}
 
-	/// A reason for this pallet referencing an account.
+	/// The reasons why this pallet references an account.
 	#[pallet::composite_enum]
 	pub enum ReferenceReason {
-		/// The account registered session keys.
+		/// The account has registered session keys.
 		#[codec(index = 0)]
 		Keys,
+		/// The account had session keys at genesis, but no balance.
+		#[codec(index = 1)]
+		GenesisAccount,
 	}
 
 	impl AccountReference for ReferenceReason {
 		fn kind(&self) -> ReferenceKind {
 			match self {
 				Self::Keys => ReferenceKind::Blocking,
+				Self::GenesisAccount => ReferenceKind::Provider,
 			}
 		}
 	}
@@ -803,37 +813,6 @@ pub mod pallet {
 				.or_else(|| T::ValidatorId::try_from(account.clone()).ok())
 				.ok_or(Error::<T>::NoAssociatedValidatorId)?;
 			Self::do_purge_keys(&account, &who)
-		}
-
-		/// Replace the unnamed system reference, which was placed on `who` when it registered its
-		/// session keys, by [`ReferenceReason::Keys`].
-		///
-		/// Is free if there was something to replace. Can be called by any signed origin if `who`
-		/// has a deposit for its keys, and otherwise only by `who`.
-		#[pallet::call_index(2)]
-		// TODO: benchmark. `purge_keys` accesses a superset of this.
-		#[pallet::weight(T::WeightInfo::purge_keys())]
-		pub fn name_reference(
-			origin: OriginFor<T>,
-			who: T::AccountId,
-		) -> DispatchResultWithPostInfo {
-			let caller = ensure_signed(origin)?;
-			let validator = T::ValidatorIdOf::convert(who.clone())
-				.ok_or(Error::<T>::NoAssociatedValidatorId)?;
-			// Several accounts can map to the same validator, but only the one that registered the
-			// keys is referenced. A deposit tells which one it is. Without one, nobody else should
-			// be able to choose.
-			let is_registrant = caller == who ||
-				!T::Currency::balance_on_hold(&HoldReason::Keys.into(), &who).is_zero();
-			ensure!(
-				NextKeys::<T>::contains_key(&validator) &&
-					!ExternallySetKeys::<T>::contains_key(&who) &&
-					is_registrant,
-				Error::<T>::NoKeys
-			);
-			let named =
-				frame_system::Pallet::<T>::name_legacy_reference(&who, ReferenceReason::Keys);
-			Ok(if named { Pays::No } else { Pays::Yes }.into())
 		}
 	}
 
@@ -1036,27 +1015,37 @@ impl<T: Config> Pallet<T> {
 			!NextKeys::<T>::contains_key(&who) || ExternallySetKeys::<T>::contains_key(account);
 		if needs_new_reference {
 			ensure!(
-				frame_system::Pallet::<T>::can_add_reference(account, ReferenceReason::Keys.kind()),
+				frame_system::Pallet::<T>::can_add_reference(account, ReferenceReason::Keys),
 				Error::<T>::NoAccount
 			);
 		}
 
-		let old_keys = Self::inner_set_keys(&who, keys)?;
+		Self::ensure_keys_available(&who, &keys)?;
 
-		// Place deposit and reference the account if this is a new local registration,
+		// Reference the account and place deposit if this is a new local registration,
 		// or if transitioning from external to local management.
 		// We also clear `ExternallySetKeys` if set.
-		let needs_local_setup =
-			old_keys.is_none() || ExternallySetKeys::<T>::take(account).is_some();
-		if needs_local_setup {
+		if needs_new_reference {
+			frame_system::Pallet::<T>::add_reference(account, ReferenceReason::Keys)?;
 			let deposit = T::KeyDeposit::get();
 			if !deposit.is_zero() {
 				T::Currency::hold(&HoldReason::Keys.into(), account, deposit)?;
 			}
-
-			frame_system::Pallet::<T>::add_reference(account, ReferenceReason::Keys)?;
+			ExternallySetKeys::<T>::remove(account);
 		}
+		Self::write_keys(&who, keys);
 
+		Ok(())
+	}
+
+	/// Ensure that none of the `keys` belongs to a validator other than `who`.
+	fn ensure_keys_available(who: &T::ValidatorId, keys: &T::Keys) -> DispatchResult {
+		for id in T::Keys::key_ids() {
+			ensure!(
+				Self::key_owner(*id, keys.get_raw(*id)).map_or(true, |owner| &owner == who),
+				Error::<T>::DuplicatedKey,
+			);
+		}
 		Ok(())
 	}
 
@@ -1070,17 +1059,14 @@ impl<T: Config> Pallet<T> {
 		who: &T::ValidatorId,
 		keys: T::Keys,
 	) -> Result<Option<T::Keys>, DispatchError> {
+		// ensure keys are without duplication.
+		Self::ensure_keys_available(who, &keys)?;
+		Ok(Self::write_keys(who, keys))
+	}
+
+	/// Replace the keys of `who`, and return the old ones.
+	fn write_keys(who: &T::ValidatorId, keys: T::Keys) -> Option<T::Keys> {
 		let old_keys = Self::load_keys(who);
-
-		for id in T::Keys::key_ids() {
-			let key = keys.get_raw(*id);
-
-			// ensure keys are without duplication.
-			ensure!(
-				Self::key_owner(*id, key).map_or(true, |owner| &owner == who),
-				Error::<T>::DuplicatedKey,
-			);
-		}
 
 		for id in T::Keys::key_ids() {
 			let key = keys.get_raw(*id);
@@ -1097,10 +1083,16 @@ impl<T: Config> Pallet<T> {
 		}
 
 		Self::put_keys(who, &keys);
-		Ok(old_keys)
+		old_keys
 	}
 
 	fn do_purge_keys(account: &T::AccountId, who: &T::ValidatorId) -> DispatchResult {
+		ensure!(NextKeys::<T>::contains_key(who), Error::<T>::NoKeys);
+		if !ExternallySetKeys::<T>::contains_key(account) {
+			// The account was referenced locally via `do_set_keys`.
+			frame_system::Pallet::<T>::remove_reference(account, ReferenceReason::Keys)?;
+		}
+
 		let old_keys = Self::take_keys(who).ok_or(Error::<T>::NoKeys)?;
 		for id in T::Keys::key_ids() {
 			let key_data = old_keys.get_raw(*id);
@@ -1114,10 +1106,7 @@ impl<T: Config> Pallet<T> {
 			frame_support::traits::tokens::Precision::BestEffort,
 		);
 
-		if ExternallySetKeys::<T>::take(account).is_none() {
-			// The account was referenced locally via `do_set_keys`.
-			frame_system::Pallet::<T>::remove_reference_or_legacy(account, ReferenceReason::Keys)?;
-		}
+		ExternallySetKeys::<T>::remove(account);
 
 		Ok(())
 	}
@@ -1325,7 +1314,7 @@ impl<T: Config + historical::Config> SessionInterface for Pallet<T> {
 				account,
 				frame_support::traits::tokens::Precision::BestEffort,
 			);
-			frame_system::Pallet::<T>::remove_reference_or_legacy(account, ReferenceReason::Keys)?;
+			frame_system::Pallet::<T>::remove_reference(account, ReferenceReason::Keys)?;
 		}
 		ExternallySetKeys::<T>::insert(account, ());
 		Ok(())
@@ -1363,5 +1352,26 @@ impl<T: Config, Inner: FindAuthor<u32>> FindAuthor<T::ValidatorId>
 
 		let validators = Validators::<T>::get();
 		validators.get(i as usize).cloned()
+	}
+}
+
+/// Keys are stored by validator, and more than one account can stand for the same validator. Only
+/// the account which registered the keys is referenced, but it is not stored which one that is.
+impl<T: Config> frame_system::NameReferences<T> for Pallet<T> {
+	type Hints = ();
+
+	fn name_references(who: &T::AccountId, _: &(), naming: &mut frame_system::Naming<T>) {
+		let has_keys = T::ValidatorIdOf::convert(who.clone())
+			.is_some_and(|validator| NextKeys::<T>::contains_key(&validator));
+		if !has_keys || ExternallySetKeys::<T>::contains_key(who) {
+			return;
+		}
+		if T::Currency::balance_on_hold(&HoldReason::Keys.into(), who).is_zero() {
+			// Most likely `who` is the one, but if it is not, then nothing must be added to it.
+			naming.name_existing(ReferenceReason::Keys);
+		} else {
+			// The deposit proves it.
+			naming.name(ReferenceReason::Keys);
+		}
 	}
 }
