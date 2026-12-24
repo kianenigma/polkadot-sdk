@@ -20,9 +20,11 @@
 use crate::{Config, CreditOf, Event, Pallet};
 use codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use core::ops::BitOr;
-use frame_support::traits::{Imbalance, LockIdentifier, OnUnbalanced, WithdrawReasons};
+use frame_support::traits::{
+	fungible, Imbalance, LockIdentifier, OnAccountDataDropped, OnUnbalanced, WithdrawReasons,
+};
 use scale_info::TypeInfo;
-use sp_runtime::Saturating;
+use sp_runtime::{traits::Zero, Saturating};
 
 /// Simplified reasons for withdrawing balance.
 #[derive(
@@ -121,11 +123,13 @@ pub struct AccountData<Balance> {
 	/// as slashing.
 	pub frozen: Balance,
 	/// Extra information about this account. The MSB is a flag indicating whether the new ref-
-	/// counting logic is in place for this account.
+	/// counting logic is in place for this account. The next bit indicates whether the references
+	/// of this pallet to the account are named.
 	pub flags: ExtraFlags,
 }
 
 const IS_NEW_LOGIC: u128 = 0x80000000_00000000_00000000_00000000u128;
+const HAS_NAMED_REFERENCES: u128 = 0x40000000_00000000_00000000_00000000u128;
 
 #[derive(
 	Encode, Decode, DecodeWithMemTracking, Clone, PartialEq, Eq, Debug, MaxEncodedLen, TypeInfo,
@@ -133,7 +137,7 @@ const IS_NEW_LOGIC: u128 = 0x80000000_00000000_00000000_00000000u128;
 pub struct ExtraFlags(pub(crate) u128);
 impl Default for ExtraFlags {
 	fn default() -> Self {
-		Self(IS_NEW_LOGIC)
+		Self(IS_NEW_LOGIC | HAS_NAMED_REFERENCES)
 	}
 }
 impl ExtraFlags {
@@ -146,6 +150,19 @@ impl ExtraFlags {
 	pub fn is_new_logic(&self) -> bool {
 		(self.0 & IS_NEW_LOGIC) == IS_NEW_LOGIC
 	}
+	/// The account uses the new ref-counting logic, but its references are not named yet.
+	pub fn unnamed_references() -> Self {
+		Self(IS_NEW_LOGIC)
+	}
+	/// Mark the references of this pallet to the account as named.
+	pub fn set_named_references(&mut self) {
+		self.0 = self.0 | HAS_NAMED_REFERENCES
+	}
+	/// Whether the references of this pallet to the account are named, and not counted among the
+	/// legacy references.
+	pub fn has_named_references(&self) -> bool {
+		(self.0 & HAS_NAMED_REFERENCES) == HAS_NAMED_REFERENCES
+	}
 }
 
 impl<Balance: Saturating + Copy + Ord> AccountData<Balance> {
@@ -156,6 +173,14 @@ impl<Balance: Saturating + Copy + Ord> AccountData<Balance> {
 	/// The total balance in this account including any that is reserved and ignoring any frozen.
 	pub fn total(&self) -> Balance {
 		self.free.saturating_add(self.reserved)
+	}
+
+	/// Whether any balance is held, reserved, frozen or locked.
+	pub(crate) fn is_encumbered(&self) -> bool
+	where
+		Balance: Zero,
+	{
+		!self.reserved.is_zero() || !self.frozen.is_zero()
 	}
 }
 
@@ -168,6 +193,25 @@ impl<T: Config<I>, I: 'static> Drop for DustCleaner<T, I> {
 		if let Some((who, dust)) = self.0.take() {
 			Pallet::<T, I>::deposit_event(Event::DustLost { account: who, amount: dust.peek() });
 			T::DustRemoval::on_unbalanced(dust);
+		}
+	}
+}
+
+/// Drops the free balance that an account still had when it was deleted for a reason outside of
+/// this pallet.
+impl<T: Config<I>, I: 'static> OnAccountDataDropped<T::AccountId, AccountData<T::Balance>>
+	for Pallet<T, I>
+{
+	const ENABLED: bool = true;
+
+	fn on_account_data_dropped(who: &T::AccountId, account: AccountData<T::Balance>) {
+		if account.is_encumbered() {
+			// An account cannot be deleted while `Encumbered` references it.
+			frame_support::defensive!("deleted account has an encumbered balance");
+		}
+		if !account.free.is_zero() {
+			Self::deposit_event(Event::DustLost { account: who.clone(), amount: account.free });
+			<Self as fungible::Unbalanced<_>>::handle_raw_dust(account.free);
 		}
 	}
 }

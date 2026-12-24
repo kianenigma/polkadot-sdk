@@ -493,7 +493,10 @@ where
 			false,
 			|account, is_new| -> Result<Self::PositiveImbalance, DispatchError> {
 				let ed = T::ExistentialDeposit::get();
-				ensure!(value >= ed || !is_new, Error::<T, I>::ExistentialDeposit);
+				ensure!(
+					value >= ed || !is_new || Self::can_be_below_ed(who, account),
+					Error::<T, I>::ExistentialDeposit
+				);
 
 				// defensive only: overflow should never happen, however in case it does, then this
 				// operation is a no-op.
@@ -564,7 +567,10 @@ where
 				// equal and opposite cause (returned as an Imbalance), then in the
 				// instance that there's no other accounts on the system at all, we might
 				// underflow the issuance and our arithmetic will be off.
-				ensure!(value >= ed || !is_new, Error::<T, I>::ExistentialDeposit);
+				ensure!(
+					value >= ed || !is_new || Self::can_be_below_ed(who, account),
+					Error::<T, I>::ExistentialDeposit
+				);
 
 				let imbalance = if account.free <= value {
 					SignedImbalance::Positive(PositiveImbalance::new(value - account.free))

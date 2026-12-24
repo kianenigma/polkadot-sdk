@@ -55,8 +55,7 @@ fn lock_behavior_when_consumer_limit_fully_exhausted() {
 				assert_ok!(System::inc_consumers_without_limit(&1));
 			});
 
-			// Now try to set a lock - this will still work because we use
-			// `inc_consumers_without_limit` in `update_lock`.
+			// Now try to set a lock - this still works because it uses a named reference.
 			Balances::set_lock(ID_1, &1, 20, WithdrawReasons::all());
 			assert_eq!(Balances::locks(&1).len(), 1);
 			assert_eq!(Balances::locks(&1)[0].amount, 20);
@@ -92,17 +91,11 @@ fn freeze_behavior_when_consumer_limit_fully_exhausted() {
 			}
 			assert_eq!(System::consumers(&1), max_consumers);
 
-			// Now try to set a freeze - this will FAIL because freezes don't force consumer
-			// increment and we've exhausted the consumer limit.
-			assert_noop!(
-				Balances::set_freeze(&TestId::Foo, &1, 20),
-				DispatchError::TooManyConsumers
-			);
-
-			// Verify no freeze was created
-			assert_eq!(Balances::balance_frozen(&TestId::Foo, &1), 0);
-			// frozen amount is not updated
-			assert_eq!(get_test_account_data(1).frozen, 0);
+			// A freeze uses a named reference, which does not count towards the limit.
+			assert_ok!(Balances::set_freeze(&TestId::Foo, &1, 20));
+			assert_eq!(Balances::balance_frozen(&TestId::Foo, &1), 20);
+			assert_eq!(get_test_account_data(1).frozen, 20);
+			assert_eq!(System::consumers(&1), max_consumers + 1);
 		});
 }
 
@@ -123,10 +116,10 @@ fn hold_behavior_when_consumer_limit_fully_exhausted() {
 			}
 			assert_eq!(System::consumers(&1), max_consumers);
 
-			// Hold is similar to freeze -- it will successfully fail and report an error.
-			// Note: we use `assert_err` instead of `assert_noop` as this is not a dispatchable --
-			// when this is executed as a part of any transaction, it will revert.
-			assert_err!(Balances::hold(&TestId::Foo, &1, 50), DispatchError::TooManyConsumers);
+			// Hold is similar to freeze.
+			assert_ok!(Balances::hold(&TestId::Foo, &1, 50));
+			assert_eq!(get_test_account_data(1).reserved, 50);
+			assert_eq!(System::consumers(&1), max_consumers + 1);
 		});
 }
 
@@ -147,7 +140,9 @@ fn reserve_behavior_when_consumer_limit_fully_exhausted() {
 			}
 			assert_eq!(System::consumers(&1), max_consumers);
 
-			// Reserve is similar to freeze -- it will successfully fail and report an error.
-			assert_noop!(Balances::reserve(&1, 20), DispatchError::TooManyConsumers);
+			// Reserve is similar to freeze.
+			assert_ok!(Balances::reserve(&1, 20));
+			assert_eq!(get_test_account_data(1).reserved, 20);
+			assert_eq!(System::consumers(&1), max_consumers + 1);
 		});
 }

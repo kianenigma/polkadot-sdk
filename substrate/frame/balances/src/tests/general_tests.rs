@@ -26,7 +26,7 @@ use crate::{
 	AccountData, ExtraFlags, TotalIssuance,
 };
 use frame_support::{
-	assert_noop, assert_ok, hypothetically,
+	assert_err, assert_noop, assert_ok, hypothetically,
 	traits::{
 		fungible::{self, InspectFreeze, Mutate, MutateFreeze, MutateHold},
 		tokens::{Fortitude, Precision, Preservation},
@@ -51,7 +51,10 @@ fn regression_historic_acc_does_not_evaporate_reserve() {
 
 		assert_ok!(Balances::hold(&TestId::Foo, &alice, 10));
 		// This is the issue of the account:
-		System::dec_consumers(&alice);
+		frame_system::Account::<Test>::mutate(alice, |a| {
+			a.references = frame_system::AccountReferences::legacy(0, 1, 0);
+			a.data.flags = ExtraFlags::unnamed_references();
+		});
 
 		assert_eq!(
 			get_test_account(alice),
@@ -63,23 +66,22 @@ fn regression_historic_acc_does_not_evaporate_reserve() {
 					flags: ExtraFlags(1u128 << 127),
 				},
 				nonce: 0,
-				consumers: 0, // should be 1 on a good acc
-				providers: 1,
-				sufficients: 0,
+				// should have 1 consumer on a good acc
+				references: frame_system::AccountReferences::legacy(0, 1, 0),
 			}
 		);
 
 		ensure_ti_valid();
 
 		// Reaping the account is prevented by the new logic:
-		assert_noop!(
+		hypothetically!(assert_err!(
 			Balances::transfer_allow_death(Some(alice).into(), bob, 90),
 			DispatchError::ConsumerRemaining
-		);
-		assert_noop!(
+		));
+		hypothetically!(assert_err!(
 			Balances::transfer_all(Some(alice).into(), bob, false),
 			DispatchError::ConsumerRemaining
-		);
+		));
 
 		// normal transfers still work:
 		hypothetically!({

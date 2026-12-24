@@ -17,6 +17,8 @@
 
 //! Tests.
 
+// The deprecated functions are still tested, and stand for pallets that use them.
+#![allow(deprecated)]
 #![cfg(test)]
 
 use crate::{
@@ -30,8 +32,8 @@ use frame_support::{
 	parameter_types,
 	traits::{
 		fungible, ConstU32, ConstU8, Imbalance as ImbalanceT, LockIdentifier, LockableCurrency,
-		OnUnbalanced, StorageMapShim, StoredMap, VariantCount, WhitelistedStorageKeys,
-		WithdrawReasons,
+		OnAccountDataDropped, OnUnbalanced, StorageMapShim, StoredMap, VariantCount,
+		WhitelistedStorageKeys, WithdrawReasons,
 	},
 	weights::{IdentityFee, Weight},
 };
@@ -54,7 +56,9 @@ mod fungible_and_currency;
 mod fungible_conformance_tests;
 mod fungible_tests;
 mod general_tests;
+mod instance_tests;
 mod reentrancy_tests;
+mod reference_tests;
 
 type Block = frame_system::mocking::MockBlock<Test>;
 
@@ -105,6 +109,7 @@ parameter_types! {
 impl frame_system::Config for Test {
 	type Block = Block;
 	type AccountData = super::AccountData<u64>;
+	type OnAccountDataDropped = LeftoverHandler;
 }
 
 #[derive_impl(pallet_transaction_payment::config_preludes::TestDefaultConfig)]
@@ -282,14 +287,33 @@ impl OnUnbalanced<CreditOf<Test, ()>> for DustTrap {
 
 parameter_types! {
 	pub static UseSystem: bool = false;
+	/// Whether an account that has another reason to exist can keep less than the ED.
+	pub static KeepLeftovers: bool = false;
 	pub static AutoTryState: bool = true;
 }
 
 type BalancesAccountStore = StorageMapShim<super::Account<Test>, u64, super::AccountData<u64>>;
 type SystemAccountStore = frame_system::Pallet<Test>;
 
+/// Only used together with [`KeepLeftovers`].
+pub struct LeftoverHandler;
+impl OnAccountDataDropped<u64, super::AccountData<u64>> for LeftoverHandler {
+	const ENABLED: bool = true;
+
+	fn on_account_data_dropped(who: &u64, data: super::AccountData<u64>) {
+		if KeepLeftovers::get() {
+			<Balances as OnAccountDataDropped<_, _>>::on_account_data_dropped(who, data)
+		}
+	}
+}
+
 pub struct TestAccountStore;
 impl StoredMap<u64, super::AccountData<u64>> for TestAccountStore {
+	fn keeps_leftovers() -> bool {
+		UseSystem::get() &&
+			KeepLeftovers::get() &&
+			<SystemAccountStore as StoredMap<u64, super::AccountData<u64>>>::keeps_leftovers()
+	}
 	fn get(k: &u64) -> super::AccountData<u64> {
 		if UseSystem::get() {
 			<SystemAccountStore as StoredMap<_, _>>::get(k)
