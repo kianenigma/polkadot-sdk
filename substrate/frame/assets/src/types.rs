@@ -112,12 +112,25 @@ pub enum ExistenceReason<Balance, AccountId> {
 	/// An account with such a reason might not be referenced in `system`.
 	#[codec(index = 4)]
 	DepositFrom(AccountId, Balance),
+	/// Like [`Self::Consumer`], but counted as an item of the account instead of as an unnamed
+	/// consumer. See [`frame_system::references`].
+	#[codec(index = 5)]
+	Item,
+	/// Like [`Self::Sufficient`], but counted as a sufficient item of the account instead of as an
+	/// unnamed sufficient.
+	#[codec(index = 6)]
+	SufficientItem,
 }
 
 impl<Balance, AccountId> ExistenceReason<Balance, AccountId>
 where
 	AccountId: Clone,
 {
+	/// Whether the asset account exists because the asset class is `sufficient`.
+	pub fn is_sufficient(&self) -> bool {
+		matches!(self, Self::Sufficient | Self::SufficientItem)
+	}
+
 	pub fn take_deposit(&mut self) -> Option<Balance> {
 		if !matches!(self, ExistenceReason::DepositHeld(_)) {
 			return None;

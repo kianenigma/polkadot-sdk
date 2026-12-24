@@ -78,19 +78,15 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 				ExistenceReason::DepositFrom(depositor.clone(), deposit)
 			}
 		} else if d.is_sufficient {
-			frame_system::Pallet::<T>::inc_sufficients(who);
+			frame_system::Pallet::<T>::add_sufficient_item(who)?;
 			d.sufficients.saturating_inc();
-			ExistenceReason::Sufficient
+			ExistenceReason::SufficientItem
 		} else {
-			frame_system::Pallet::<T>::inc_consumers(who)
+			// Items never take away the possibility to add another kind of reference, so there is
+			// no need to leave room for one.
+			frame_system::Pallet::<T>::add_item(who)
 				.map_err(|_| Error::<T, I>::UnavailableConsumer)?;
-			// We ensure that we can still increment consumers once more because we could otherwise
-			// allow accidental usage of all consumer references which could cause grief.
-			if !frame_system::Pallet::<T>::can_inc_consumer(who) {
-				frame_system::Pallet::<T>::dec_consumers(who);
-				return Err(Error::<T, I>::UnavailableConsumer.into());
-			}
-			ExistenceReason::Consumer
+			ExistenceReason::Item
 		};
 		d.accounts = accounts;
 		Ok(reason)
@@ -113,11 +109,19 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 	) -> DeadConsequence {
 		use ExistenceReason::*;
 
+		#[allow(deprecated)]
 		match *reason {
 			Consumer => frame_system::Pallet::<T>::dec_consumers(who),
+			Item => {
+				frame_system::Pallet::<T>::remove_item(who);
+			},
 			Sufficient => {
 				d.sufficients = d.sufficients.saturating_sub(1);
 				frame_system::Pallet::<T>::dec_sufficients(who);
+			},
+			SufficientItem => {
+				d.sufficients = d.sufficients.saturating_sub(1);
+				frame_system::Pallet::<T>::remove_sufficient_item(who);
 			},
 			DepositRefunded => {},
 			DepositHeld(_) | DepositFrom(..) if !force => return Keep,
@@ -161,7 +165,7 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 			if amount < details.min_balance {
 				return DepositConsequence::BelowMinimum;
 			}
-			if !details.is_sufficient && !frame_system::Pallet::<T>::can_accrue_consumers(who, 2) {
+			if !details.is_sufficient && !frame_system::Pallet::<T>::can_add_items(who, 1) {
 				return DepositConsequence::CannotCreate;
 			}
 			if details.is_sufficient && details.sufficients.checked_add(1).is_none() {
@@ -366,6 +370,25 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 		Ok(())
 	}
 
+	/// Replaces the unnamed system reference of an asset-account by a counted item.
+	pub(super) fn do_name_reference(id: T::AssetId, who: &T::AccountId) -> DispatchResult {
+		Account::<T, I>::try_mutate(&id, who, |maybe_account| {
+			let account = maybe_account.as_mut().ok_or(Error::<T, I>::NoAccount)?;
+			match account.reason {
+				ExistenceReason::Consumer => {
+					account.reason = ExistenceReason::Item;
+					frame_system::Pallet::<T>::name_legacy_item(who)?;
+				},
+				ExistenceReason::Sufficient => {
+					account.reason = ExistenceReason::SufficientItem;
+					frame_system::Pallet::<T>::name_legacy_sufficient_item(who)?;
+				},
+				_ => return Err(Error::<T, I>::NoUnnamedReference.into()),
+			}
+			Ok(())
+		})
+	}
+
 	/// Returns a deposit or a consumer reference, destroying an asset-account.
 	/// Non-zero balance accounts refunded and destroyed only if `allow_burn` is true.
 	pub(super) fn do_refund(id: T::AssetId, who: T::AccountId, allow_burn: bool) -> DispatchResult {
@@ -373,7 +396,10 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 		use ExistenceReason::*;
 
 		let mut account = Account::<T, I>::get(&id, &who).ok_or(Error::<T, I>::NoDeposit)?;
-		ensure!(matches!(account.reason, Consumer | DepositHeld(..)), Error::<T, I>::NoDeposit);
+		ensure!(
+			matches!(account.reason, Consumer | Item | DepositHeld(..)),
+			Error::<T, I>::NoDeposit
+		);
 		let mut details = Asset::<T, I>::get(&id).ok_or(Error::<T, I>::Unknown)?;
 		ensure!(matches!(details.status, Live | Frozen), Error::<T, I>::IncorrectStatus);
 		ensure!(account.balance.is_zero() || allow_burn, Error::<T, I>::WouldBurn);

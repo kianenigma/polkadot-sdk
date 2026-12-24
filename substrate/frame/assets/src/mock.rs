@@ -23,7 +23,7 @@ use crate as pallet_assets;
 use codec::{Decode, Encode};
 use frame_support::{
 	assert_ok, construct_runtime, derive_impl, parameter_types,
-	traits::{AsEnsureOriginWithArg, ConstU32},
+	traits::AsEnsureOriginWithArg,
 };
 use sp_io::storage;
 use sp_runtime::BuildStorage;
@@ -43,16 +43,36 @@ type AccountId = u64;
 type AssetId = u32;
 type Balance = u64;
 
+parameter_types! {
+	pub static MaxItems: u32 = u16::MAX as u32;
+	pub static ExistentialDeposit: u64 = 1;
+}
+
+pub struct TestLimits;
+impl frame_system::ConsumerLimits for TestLimits {
+	fn max_consumers() -> u32 {
+		3
+	}
+	fn max_overflow() -> u32 {
+		3
+	}
+	fn max_items() -> u32 {
+		MaxItems::get()
+	}
+}
+
 #[derive_impl(frame_system::config_preludes::TestDefaultConfig)]
 impl frame_system::Config for Test {
 	type Block = Block;
 	type AccountData = pallet_balances::AccountData<u64>;
-	type MaxConsumers = ConstU32<3>;
+	type MaxConsumers = TestLimits;
+	type OnAccountDataDropped = Balances;
 }
 
 #[derive_impl(pallet_balances::config_preludes::TestDefaultConfig)]
 impl pallet_balances::Config for Test {
 	type AccountStore = System;
+	type ExistentialDeposit = ExistentialDeposit;
 }
 
 pub struct AssetsCallbackHandle;

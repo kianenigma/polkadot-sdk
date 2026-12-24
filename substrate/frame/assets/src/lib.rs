@@ -809,9 +809,9 @@ pub mod pallet {
 		BadWitness,
 		/// Minimum balance should be non-zero.
 		MinBalanceZero,
-		/// Unable to increment the consumer reference counters on the account. Either no provider
-		/// reference exists to allow a non-zero balance of a non-self-sufficient asset, or one
-		/// fewer then the maximum number of consumers has been reached.
+		/// Unable to add an item to the account. Either no provider reference exists to allow a
+		/// non-zero balance of a non-self-sufficient asset, or the account does not accept items,
+		/// or it has the maximum number of them.
 		UnavailableConsumer,
 		/// Invalid metadata given.
 		BadMetadata,
@@ -849,6 +849,8 @@ pub mod pallet {
 		TooManyReserves,
 		/// The asset deposit could not be fully moved due to a lock or freeze on the owner.
 		IncompleteDepositTransfer,
+		/// The asset-account does not exist because of an unnamed system reference.
+		NoUnnamedReference,
 	}
 
 	#[pallet::hooks]
@@ -2005,6 +2007,25 @@ pub mod pallet {
 			Self::unchecked_update_reserves(id, reserves)?;
 			Ok(())
 		}
+
+		/// Replace the unnamed system reference, which was placed on `who` when it first received
+		/// the asset `id`, by one that is counted as an item.
+		///
+		/// Can be called by any signed origin, and is free if there was something to replace. The
+		/// balance does not change.
+		#[pallet::call_index(34)]
+		// TODO: benchmark. `touch` accesses a superset of this.
+		#[pallet::weight(T::WeightInfo::touch())]
+		pub fn name_reference(
+			origin: OriginFor<T>,
+			id: T::AssetIdParameter,
+			who: AccountIdLookupOf<T>,
+		) -> DispatchResultWithPostInfo {
+			ensure_signed(origin)?;
+			let who = T::Lookup::lookup(who)?;
+			Self::do_name_reference(id.into(), &who)?;
+			Ok(Pays::No.into())
+		}
 	}
 
 	#[pallet::view_functions]
@@ -2047,7 +2068,7 @@ pub mod pallet {
 			match Asset::<T, I>::get(&asset) {
 				// refer to the [`Self::new_account`] function for more details.
 				Some(info) if info.is_sufficient => false,
-				Some(_) if frame_system::Pallet::<T>::can_accrue_consumers(who, 2) => false,
+				Some(_) if frame_system::Pallet::<T>::can_add_items(who, 1) => false,
 				Some(_) => !Account::<T, I>::contains_key(asset, who),
 				_ => true,
 			}
@@ -2114,7 +2135,7 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 					calculated_supply.saturating_add(account.balance).saturating_add(held);
 				calculated_accounts += 1;
 
-				if matches!(account.reason, ExistenceReason::Sufficient) {
+				if account.reason.is_sufficient() {
 					calculated_sufficients += 1;
 				}
 

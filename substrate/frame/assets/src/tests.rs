@@ -17,6 +17,9 @@
 
 //! Tests for Assets pallet.
 
+// The deprecated functions are still tested, and stand for pallets that use them.
+#![allow(deprecated)]
+
 use super::*;
 use crate::{mock::*, Error};
 use codec::Encode;
@@ -112,6 +115,7 @@ fn basic_minting_should_work() {
 #[test]
 fn minting_too_many_insufficient_assets_fails() {
 	build_and_execute(|| {
+		MaxItems::set(2);
 		assert_ok!(Assets::force_create(RuntimeOrigin::root(), 0, 1, false, 1));
 		assert_ok!(Assets::force_create(RuntimeOrigin::root(), 1, 1, false, 1));
 		assert_ok!(Assets::force_create(RuntimeOrigin::root(), 2, 1, false, 1));
@@ -130,6 +134,7 @@ fn minting_too_many_insufficient_assets_fails() {
 #[test]
 fn minting_insufficient_asset_with_deposit_should_work_when_consumers_exhausted() {
 	build_and_execute(|| {
+		MaxItems::set(2);
 		assert_ok!(Assets::force_create(RuntimeOrigin::root(), 0, 1, false, 1));
 		assert_ok!(Assets::force_create(RuntimeOrigin::root(), 1, 1, false, 1));
 		assert_ok!(Assets::force_create(RuntimeOrigin::root(), 2, 1, false, 1));
@@ -2952,4 +2957,160 @@ fn transfer_approved_to_self_charges_the_request() {
 			amount: 95,
 		}));
 	});
+}
+
+mod references {
+	use super::*;
+	use frame_support::{dispatch::Pays, traits::ReservableCurrency};
+
+	/// An asset account as it was stored before references had names.
+	fn unnamed(id: u32, who: u64, reason: ExistenceReason<u64, u64>) {
+		let is_sufficient = reason.is_sufficient();
+		Account::<Test>::mutate(id, who, |account| account.as_mut().unwrap().reason = reason);
+		frame_system::Account::<Test>::mutate(who, |account| {
+			let references = &mut account.references;
+			if is_sufficient {
+				references.sufficient_items -= 1;
+				references.legacy_sufficients += 1;
+			} else {
+				references.items -= 1;
+				references.legacy_consumers += 1;
+			}
+		});
+	}
+
+	#[test]
+	fn items_do_not_use_the_consumer_limit() {
+		build_and_execute(|| {
+			Balances::make_free_balance_be(&1, 100);
+			Balances::make_free_balance_be(&2, 100);
+			// More assets than `MaxConsumers`.
+			for id in 0..100 {
+				assert_ok!(Assets::force_create(RuntimeOrigin::root(), id, 1, false, 1));
+				assert_ok!(Assets::mint(RuntimeOrigin::signed(1), id, 2, 100));
+			}
+			assert_eq!(System::references(&2).items, 100);
+
+			// The account can still be used for everything else.
+			assert_ok!(Balances::reserve(&2, 10));
+			{
+				assert_ok!(System::inc_consumers(&2));
+				System::dec_consumers(&2);
+			}
+
+			// Without the items, the account can be closed.
+			Balances::unreserve(&2, 10);
+			for id in 0..100 {
+				assert_noop!(
+					Balances::transfer_allow_death(RuntimeOrigin::signed(2), 1, 100),
+					TokenError::Frozen
+				);
+				assert_ok!(Assets::refund(RuntimeOrigin::signed(2), id, true));
+			}
+			assert_ok!(Balances::transfer_allow_death(RuntimeOrigin::signed(2), 1, 100));
+			assert!(!System::account_exists(&2));
+		});
+	}
+
+	#[test]
+	fn name_reference_works() {
+		build_and_execute(|| {
+			assert_ok!(Assets::force_create(RuntimeOrigin::root(), 0, 1, false, 1));
+			assert_ok!(Assets::force_create(RuntimeOrigin::root(), 1, 1, true, 1));
+			Balances::make_free_balance_be(&2, 100);
+			assert_ok!(Assets::mint(RuntimeOrigin::signed(1), 0, 2, 100));
+			assert_ok!(Assets::mint(RuntimeOrigin::signed(1), 1, 2, 100));
+			let expected = System::references(&2);
+			unnamed(0, 2, ExistenceReason::Consumer);
+			unnamed(1, 2, ExistenceReason::Sufficient);
+			assert_ne!(System::references(&2), expected);
+
+			// Anyone can do this. It is free, and can only be done once per asset account.
+			for id in [0, 1] {
+				let info = Assets::name_reference(RuntimeOrigin::signed(3), id, 2).unwrap();
+				assert_eq!(info.pays_fee, Pays::No);
+				assert_noop!(
+					Assets::name_reference(RuntimeOrigin::signed(3), id, 2),
+					Error::<Test>::NoUnnamedReference
+				);
+			}
+			assert_eq!(System::references(&2), expected);
+			assert_eq!(Assets::balance(0, 2), 100);
+			assert_eq!(Assets::balance(1, 2), 100);
+			assert_noop!(
+				Assets::name_reference(RuntimeOrigin::signed(3), 0, 1),
+				Error::<Test>::NoAccount
+			);
+		});
+	}
+
+	#[test]
+	fn name_reference_leaves_the_references_of_others() {
+		build_and_execute(|| {
+			assert_ok!(Assets::force_create(RuntimeOrigin::root(), 0, 1, false, 1));
+			Balances::make_free_balance_be(&2, 100);
+			assert_ok!(Assets::mint(RuntimeOrigin::signed(1), 0, 2, 100));
+			unnamed(0, 2, ExistenceReason::Consumer);
+			// Another reference, and nobody knows whose it is.
+			{
+				assert_ok!(System::inc_consumers(&2));
+			}
+
+			assert_ok!(Assets::name_reference(RuntimeOrigin::signed(3), 0, 2));
+			assert_ok!(Assets::refund(RuntimeOrigin::signed(2), 0, true));
+
+			// The unknown one is still there and keeps the account.
+			assert_eq!(System::references(&2).items, 0);
+			assert_eq!(System::references(&2).legacy_consumers, 1);
+			assert_noop!(
+				Balances::transfer_allow_death(RuntimeOrigin::signed(2), 1, 100),
+				TokenError::Frozen
+			);
+		});
+	}
+
+	#[test]
+	fn unnamed_references_are_still_released() {
+		build_and_execute(|| {
+			assert_ok!(Assets::force_create(RuntimeOrigin::root(), 0, 1, false, 1));
+			assert_ok!(Assets::force_create(RuntimeOrigin::root(), 1, 1, true, 1));
+			Balances::make_free_balance_be(&2, 100);
+			let before = System::references(&2);
+			assert_ok!(Assets::mint(RuntimeOrigin::signed(1), 0, 2, 100));
+			assert_ok!(Assets::mint(RuntimeOrigin::signed(1), 1, 2, 100));
+			unnamed(0, 2, ExistenceReason::Consumer);
+			unnamed(1, 2, ExistenceReason::Sufficient);
+
+			assert_ok!(Assets::burn(RuntimeOrigin::signed(1), 0, 2, 100));
+			assert_ok!(Assets::burn(RuntimeOrigin::signed(1), 1, 2, 100));
+			assert_eq!(System::references(&2), before);
+		});
+	}
+
+	#[test]
+	fn native_leftovers_are_dropped_with_the_last_asset() {
+		build_and_execute(|| {
+			ExistentialDeposit::set(10);
+			assert_ok!(Assets::force_create(RuntimeOrigin::root(), 0, 1, true, 1));
+			assert_ok!(Assets::mint(RuntimeOrigin::signed(1), 0, 2, 100));
+			Balances::make_free_balance_be(&2, 100);
+			Balances::make_free_balance_be(&3, 100);
+			let issuance = Balances::total_issuance();
+
+			// The asset is a reason for the account to exist, so the native balance can be small.
+			assert_ok!(Balances::transfer_allow_death(RuntimeOrigin::signed(2), 3, 95));
+			assert_eq!(Balances::free_balance(2), 5);
+			assert_eq!(Balances::total_issuance(), issuance);
+
+			// It is gone together with the account.
+			assert_ok!(Assets::transfer(RuntimeOrigin::signed(2), 0, 3, 100));
+			assert!(!System::account_exists(&2));
+			assert_eq!(Balances::free_balance(2), 0);
+			assert_eq!(Balances::total_issuance(), issuance - 5);
+			System::assert_has_event(RuntimeEvent::Balances(pallet_balances::Event::DustLost {
+				account: 2,
+				amount: 5,
+			}));
+		});
+	}
 }
