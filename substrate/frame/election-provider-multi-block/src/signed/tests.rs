@@ -2006,6 +2006,247 @@ mod validation_window {
 	}
 }
 
+mod reserved_slots {
+	use super::*;
+
+	fn set_invulnerables(who: Vec<AccountId>) {
+		assert_ok!(SignedPallet::set_invulnerables(RuntimeOrigin::root(), who));
+	}
+
+	fn leaderboard() -> Vec<(AccountId, ElectionScore)> {
+		Submissions::<Runtime>::leaderboard(0).into_inner()
+	}
+
+	#[test]
+	fn public_entries_are_limited_to_the_public_slots() {
+		ExtBuilder::signed().max_signed_submissions(3).build_and_execute(|| {
+			// GIVEN 3 slots and one invulnerable that has not registered, so 2 public slots.
+			roll_to_signed_open();
+			set_invulnerables(vec![99]);
+
+			// WHEN 2 public entries register
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(91), score_from(100)));
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(92), score_from(110)));
+
+			// THEN a third, weaker public entry is refused although the queue has room.
+			assert_noop!(
+				SignedPallet::register(RuntimeOrigin::signed(93), score_from(90)),
+				Error::<T>::QueueFull
+			);
+
+			// AND the invulnerable can still register, with any claim, ejecting no one.
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(99), score_from(1)));
+			assert_eq!(
+				leaderboard(),
+				vec![(99, score_from(1)), (91, score_from(100)), (92, score_from(110))]
+			);
+			assert!(!signed_events().iter().any(|e| matches!(e, SignedEvent::Ejected(..))));
+		})
+	}
+
+	#[test]
+	fn invulnerable_never_ejects() {
+		ExtBuilder::signed().max_signed_submissions(3).build_and_execute(|| {
+			// GIVEN 2 invulnerables, so 1 public slot, which is taken.
+			roll_to_signed_open();
+			set_invulnerables(vec![98, 99]);
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(91), score_from(100)));
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(98), score_from(50)));
+
+			// WHEN the other invulnerable registers a better claim than the public entry
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(99), score_from(200)));
+
+			// THEN the public entry stays.
+			assert_eq!(
+				leaderboard(),
+				vec![(98, score_from(50)), (91, score_from(100)), (99, score_from(200))]
+			);
+			assert!(!signed_events().iter().any(|e| matches!(e, SignedEvent::Ejected(..))));
+		})
+	}
+
+	#[test]
+	fn strictly_better_public_claim_ejects_only_the_weakest_public_entry() {
+		ExtBuilder::signed().max_signed_submissions(3).build_and_execute(|| {
+			// GIVEN the public slots are full, and the invulnerable holds the weakest claim.
+			roll_to_signed_open();
+			set_invulnerables(vec![99]);
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(99), score_from(10)));
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(91), score_from(100)));
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(92), score_from(110)));
+
+			// WHEN a strictly better public claim registers
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(93), score_from(101)));
+
+			// THEN the weakest public entry is ejected, not the invulnerable.
+			assert_eq!(
+				leaderboard(),
+				vec![(99, score_from(10)), (93, score_from(101)), (92, score_from(110))]
+			);
+			assert_no_data_for(0, 91);
+			assert!(signed_events().contains(&SignedEvent::Ejected(0, 91)));
+		})
+	}
+
+	#[test]
+	fn equal_claim_never_ejects() {
+		ExtBuilder::signed().max_signed_submissions(3).build_and_execute(|| {
+			// GIVEN a full queue whose two weakest entries claim the same score.
+			roll_to_signed_open();
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(91), score_from(100)));
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(92), score_from(100)));
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(93), score_from(120)));
+			let before = leaderboard();
+
+			// WHEN another entry claims that same score
+			// THEN it is refused, and no one is ejected.
+			assert_noop!(
+				SignedPallet::register(RuntimeOrigin::signed(94), score_from(100)),
+				Error::<T>::QueueFull
+			);
+			assert_eq!(leaderboard(), before);
+
+			// AND a claim equal to a stronger entry ejects only the weakest, as it is strictly
+			// better than it.
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(94), score_from(120)));
+			assert_eq!(
+				leaderboard(),
+				vec![(91, score_from(100)), (94, score_from(120)), (93, score_from(120))]
+			);
+			assert!(signed_events().contains(&SignedEvent::Ejected(0, 92)));
+		})
+	}
+
+	#[test]
+	fn equal_claim_is_inserted_below_all_existing_equal_claims() {
+		ExtBuilder::signed().max_signed_submissions(5).build_and_execute(|| {
+			roll_to_signed_open();
+			// GIVEN three entries with the same claim, and one above and below them.
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(91), score_from(50)));
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(92), score_from(150)));
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(93), score_from(100)));
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(94), score_from(100)));
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(95), score_from(100)));
+
+			// THEN the equal claims are ordered oldest first, i.e. the oldest is verified first.
+			assert_eq!(
+				leaderboard(),
+				vec![
+					(91, score_from(50)),
+					(95, score_from(100)),
+					(94, score_from(100)),
+					(93, score_from(100)),
+					(92, score_from(150)),
+				]
+			);
+		})
+	}
+
+	/// Exhaustively register every sequence of up to 6 claims (scores 1 to 3, public or the one
+	/// invulnerable) into 4 slots, and check the queue rules after each call.
+	#[test]
+	fn exhaustive_registration_sequences_follow_the_queue_rules() {
+		const INVULNERABLE: AccountId = 99;
+		const DEPTH: usize = 6;
+
+		fn is_public(who: &AccountId) -> bool {
+			*who != INVULNERABLE
+		}
+
+		fn explore(depth: usize, next_public: AccountId, order: &mut Vec<AccountId>) -> u32 {
+			if depth == DEPTH {
+				return 0;
+			}
+			let mut calls = 0;
+			let inv_registered = order.contains(&INVULNERABLE);
+			for score in 1..=3u128 {
+				for who in [next_public, INVULNERABLE] {
+					if who == INVULNERABLE && inv_registered {
+						continue;
+					}
+					calls += 1;
+					let before = leaderboard();
+					let public_before = before.iter().filter(|(x, _)| is_public(x)).count();
+					let weakest_public = before.iter().find(|(x, _)| is_public(x)).cloned();
+					let claim = score_from(score);
+
+					frame_support::hypothetically!({
+						let result = SignedPallet::register(RuntimeOrigin::signed(who), claim);
+						let after = leaderboard();
+						let public_slots = SignedPallet::public_slots() as usize;
+
+						if !is_public(&who) {
+							// an invulnerable always registers, and never ejects.
+							assert!(result.is_ok());
+							assert_eq!(after.len(), before.len() + 1);
+						} else if public_before < public_slots {
+							// room left: no ejection.
+							assert!(result.is_ok());
+							assert_eq!(after.len(), before.len() + 1);
+						} else {
+							let (weakest, weakest_score) = weakest_public.clone().unwrap();
+							if claim.strict_better(weakest_score) {
+								// ejects exactly the weakest public entry.
+								assert!(result.is_ok());
+								assert_eq!(after.len(), before.len());
+								assert!(!after.iter().any(|(x, _)| *x == weakest));
+							} else {
+								assert_noop!(
+									SignedPallet::register(RuntimeOrigin::signed(who), claim),
+									Error::<T>::QueueFull
+								);
+								assert_eq!(after, before);
+							}
+						}
+
+						// public entries never exceed the public slots, and invulnerables are
+						// never ejected.
+						assert!(after.iter().filter(|(x, _)| is_public(x)).count() <= public_slots);
+						if inv_registered {
+							assert!(after.iter().any(|(x, _)| *x == INVULNERABLE));
+						}
+
+						if result.is_ok() {
+							order.push(who);
+							// sorted by claim, and among equal claims the older entry is above.
+							let seq = |x: &AccountId| order.iter().position(|y| y == x).unwrap();
+							for pair in after.windows(2) {
+								let ((a, sa), (b, sb)) = (&pair[0], &pair[1]);
+								assert!(sa <= sb);
+								if sa == sb {
+									assert!(seq(a) > seq(b));
+								}
+							}
+							let next = if is_public(&who) { next_public + 1 } else { next_public };
+							calls += explore(depth + 1, next, order);
+							order.pop();
+						}
+					});
+				}
+			}
+			calls
+		}
+
+		ExtBuilder::signed().max_signed_submissions(4).build_and_execute(|| {
+			roll_to_signed_open();
+			set_invulnerables(vec![INVULNERABLE]);
+			let calls = explore(0, 91, &mut vec![]);
+			assert!(calls > 4_000, "explored only {calls} calls");
+		})
+	}
+
+	#[test]
+	fn invulnerables_cannot_exceed_max_submissions() {
+		ExtBuilder::signed().max_signed_submissions(3).build_and_execute(|| {
+			assert_noop!(
+				SignedPallet::set_invulnerables(RuntimeOrigin::root(), vec![96, 97, 98, 99]),
+				Error::<T>::TooManyInvulnerables
+			);
+			assert_ok!(SignedPallet::set_invulnerables(RuntimeOrigin::root(), vec![97, 98, 99]));
+		})
+	}
+}
+
 mod defensive_tests {
 	use super::*;
 

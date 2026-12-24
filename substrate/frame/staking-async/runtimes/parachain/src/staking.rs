@@ -186,7 +186,8 @@ parameter_types! {
 	/// * Polkadot: 16
 	/// * Kusama: 8
 	///
-	/// Reasoning: every entry of a full queue can be verified, see `SignedValidationPhase`.
+	/// Reasoning: each invulnerable has a reserved slot, the rest are open to anyone. Every entry
+	/// of a full queue can be verified, see `SignedValidationPhase`.
 	pub MaxSubmissions: u32 = 8;
 
 	/// * Polkadot: Geometric progression with starting value 4 DOT, common factor 2. For 16
