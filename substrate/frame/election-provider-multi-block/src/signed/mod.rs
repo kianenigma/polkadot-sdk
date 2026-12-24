@@ -20,12 +20,22 @@
 //! Signed submissions work on the basis of keeping a queue of submissions from unknown signed
 //! accounts, and sorting them based on the best claimed score to the worst.
 //!
-//! Each submission must put a deposit down. This is parameterize-able by the runtime, and might be
-//! a constant, linear or exponential value. See [`signed::Config::DepositPerPage`] and
-//! [`signed::Config::DepositBase`]. The base deposit is charged once, at
-//! [`signed::Call::register`], and stored with the submission. The deposit held is that base plus
-//! the per-page deposit of the stored pages, at the current per-page price. Accounts in
-//! [`signed::Invulnerables`] have no per-page part.
+//! Each submission must put a deposit down. This is parameterize-able by the runtime. See
+//! [`signed::Config::DepositPerPage`] and [`signed::Config::DepositBase`]. The base deposit is
+//! charged once, at [`signed::Call::register`], and stored with the submission. The deposit held is
+//! that base plus the per-page deposit of the stored pages, at the current per-page price. Accounts
+//! in [`signed::Invulnerables`] have no per-page part.
+//!
+//! A flat base deposit, independent of the number of registered submissions, is recommended. A base
+//! deposit that grows with the queue lets cheap entries, which are refunded if they are never
+//! verified, price out everyone who registers after them. With a flat deposit, each false claim
+//! that is verified is slashed in full, and together with the reserved invulnerable slots and the
+//! verification of the whole queue, filling the queue with false claims costs one deposit per
+//! false claim, per signed pass.
+//!
+//! A registered submission stays in the queue until it is ejected, wins, is slashed, or is refunded
+//! after the round without being verified. Its pages can be overwritten while the signed phase is
+//! open.
 //!
 //! The queue holds at most [`signed::Config::MaxSubmissions`] entries. Each account in
 //! [`signed::Invulnerables`] has a reserved slot, whether or not it registers, so other accounts
@@ -244,6 +254,8 @@ impl<T: Config> SolutionDataProvider for Pallet<T> {
 
 /// Something that can compute the base deposit that is collected upon `register`.
 ///
+/// `existing_submitters` is the number of submissions already registered in the current round.
+///
 /// A blanket impl allows for any `Get` to be used as-is, which will always return the said balance
 /// as deposit.
 pub trait CalculateBaseDeposit<Balance> {
@@ -362,6 +374,9 @@ pub mod pallet {
 			+ BalancedHold<Self::AccountId>;
 
 		/// Base deposit amount for a submission.
+		///
+		/// See the [module docs](crate::signed) for why a base deposit that does not depend on the
+		/// number of registered submissions is recommended.
 		type DepositBase: CalculateBaseDeposit<BalanceOf<Self>>;
 
 		/// Extra deposit per-page.
@@ -373,8 +388,11 @@ pub mod pallet {
 		/// Base reward that is given to the winner.
 		type RewardBase: Get<BalanceOf<Self>>;
 
-		/// Maximum number of submissions. This, combined with `SignedValidationPhase` and `Pages`
-		/// dictates how many signed solutions we can verify.
+		/// Maximum number of submissions, including one reserved slot per account in
+		/// [`Invulnerables`].
+		///
+		/// [`crate::Config::SignedValidationPhase`] must be long enough to verify all of them, see
+		/// [`Pallet::min_signed_validation_phase`].
 		type MaxSubmissions: Get<u32>;
 
 		/// The ratio of the deposit to return in case a signed account is ejected from the queue.

@@ -1909,8 +1909,7 @@ where
 		whitelist!(who);
 
 		// Calculate deposit for worst-case scenario: full queue + all pages submitted.
-		// This accounts for the exponential deposit growth in GeometricDepositBase
-		// where deposit = base * (1 + increase_factor)^queue_len.
+		// This also covers a base deposit that grows with the queue length.
 		// We use maximum possible queue_len to ensure adequate funding regardless
 		// of queue state changes during benchmark execution.
 		let worst_case_deposit = {

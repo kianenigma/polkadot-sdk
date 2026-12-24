@@ -190,12 +190,12 @@ parameter_types! {
 	/// of a full queue can be verified, see `SignedValidationPhase`.
 	pub MaxSubmissions: u32 = 8;
 
-	/// * Polkadot: Geometric progression with starting value 4 DOT, common factor 2. For 16
-	///   submissions, it will be [4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384,
-	///   32768, 65536, 131072]. Sum is `262140 DOT` for all 16 submissions.
-	/// * Kusama: Geometric progression with with starting value 0.1 KSM, common factor 4. For 8
-	///   submissions, values will be: `[0.1, 0.4, 1.6, 6.4, 25.6, 102.4, 409.6, 1638.4]`. Sum is
-	///   `2184.5 KSM` for all 8 submissions.
+	/// A flat deposit, the same for every submitter.
+	///
+	/// Reasoning: a deposit that grows with the number of registered submissions lets cheap
+	/// entries, which are refunded if never verified, raise the price for everyone after them. A
+	/// flat deposit is slashed in full for each false claim that is verified, which is what keeps
+	/// a full queue of false claims expensive.
 	pub DepositBase: Balance = 5 * UNITS;
 
 	/// * Polkadot: standard byte deposit configured in PAH.
