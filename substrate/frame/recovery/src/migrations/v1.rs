@@ -28,8 +28,8 @@ use frame_support::{
 	migrations::{MigrationId, SteppedMigration, SteppedMigrationError},
 	pallet_prelude::PhantomData,
 	traits::{
-		fungible::MutateHold, Consideration, Get, GetStorageVersion, ReservableCurrency,
-		StorageVersion,
+		fungible::MutateHold, Consideration, Get, GetStorageVersion, ReferenceKind,
+		ReservableCurrency, StorageVersion,
 	},
 	weights::WeightMeter,
 	BoundedVec,
@@ -259,7 +259,7 @@ impl<T: v0::MigrationConfig> SteppedMigration for MigrateV0ToV1<T> {
 					v0::Proxy::<T>::remove(&rescuer);
 
 					// All ongoing rescuers got a consumer ref... bad old code
-					let _ = frame_system::Pallet::<T>::dec_consumers(&rescuer);
+					frame_system::Pallet::<T>::remove_unnamed(&rescuer, ReferenceKind::Blocking, 1);
 
 					let inheritor = rescuer.clone();
 					let inheritance_priority = 0u32;
@@ -457,7 +457,7 @@ mod tests {
 
 			// 3. Proxy: DAVE has recovered EVE's account
 			v0::Proxy::<T>::insert(DAVE, EVE);
-			frame_system::Pallet::<T>::inc_consumers(&DAVE).unwrap();
+			frame_system::Pallet::<T>::add_test_consumer(&DAVE).unwrap();
 
 			// === Verify v0 state before migration ===
 			assert_eq!(v0::Recoverable::<T>::iter().count(), 3);
@@ -795,7 +795,7 @@ mod tests {
 				crate::mock::ExistentialDeposit::get() as u128,
 			)
 			.unwrap();
-			frame_system::Pallet::<T>::inc_consumers(&rescuer).unwrap();
+			frame_system::Pallet::<T>::add_test_consumer(&rescuer).unwrap();
 
 			v0::Proxy::<T>::insert(rescuer, lost);
 			assert_eq!(frame_system::Pallet::<T>::consumers(&rescuer), 1);

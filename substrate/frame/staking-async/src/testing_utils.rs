@@ -257,7 +257,7 @@ pub fn migrate_to_old_currency<T: Config>(who: T::AccountId) {
 	asset::kill_stake::<T>(&who).expect("remove hold failed");
 
 	// replicate old behaviour of explicit increment of consumer.
-	frame_system::Pallet::<T>::inc_consumers(&who).expect("increment consumer failed");
+	frame_system::Pallet::<T>::add_test_consumer(&who).unwrap();
 }
 
 /// Set active era to the given era index.

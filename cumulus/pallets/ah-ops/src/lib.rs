@@ -47,7 +47,8 @@ use frame_support::{
 	traits::{
 		fungible::{Inspect, InspectFreeze, Mutate, MutateFreeze, MutateHold, Unbalanced},
 		tokens::{Fortitude, IdAmount, Precision, Preservation},
-		Defensive, LockableCurrency, ReservableCurrency, WithdrawReasons as LockWithdrawReasons,
+		Defensive, LockableCurrency, ReferenceKind, ReservableCurrency,
+		WithdrawReasons as LockWithdrawReasons,
 	},
 };
 use frame_system::pallet_prelude::*;
@@ -512,37 +513,30 @@ pub mod pallet {
 			let missing = <T as Config>::Currency::unreserve(from, unnamed_reserve);
 			defensive_assert!(missing == 0, "Should have unreserved the full amount");
 
-			// Move the unnamed consumer refs. The named ones belong to a pallet that stores more
-			// about the account, so if there are any left, then the transfer below fails.
-			let consumers = frame_system::Account::<T>::mutate(from, |acc| {
-				core::mem::take(&mut acc.references.legacy_consumers)
-			});
+			// Remove the unnamed references that rely on the account. What they stand for is not
+			// moved, so they would never be removed from the new account.
+			frame_system::Pallet::<T>::remove_unnamed(from, ReferenceKind::Blocking, u32::MAX);
 			// We dont handle sufficients and there should be none
 			ensure!(frame_system::Pallet::<T>::sufficients(from) == 0, Error::<T>::InternalError);
 
 			// Sanity check
-			let total = <T as Config>::Currency::total_balance(from);
+			defensive_assert!(
+				<T as Config>::Currency::total_balance(from) >=
+					<T as Config>::Currency::minimum_balance(),
+				"Must have at least ED"
+			);
+
+			// Now the actual balance transfer to the new account. This is everything, unless a
+			// named reference still relies on the old account, for example because it has an asset.
+			// Then the ED stays there.
 			let reducible = <T as Config>::Currency::reducible_balance(
 				from,
 				Preservation::Expendable,
 				Fortitude::Polite,
 			);
-			defensive_assert!(
-				total >= <T as Config>::Currency::minimum_balance(),
-				"Must have at least ED"
-			);
-			defensive_assert!(total == reducible, "Total balance should be reducible");
-
-			// Now the actual balance transfer to the new account
-			<T as Config>::Currency::transfer(from, to, total, Preservation::Expendable)
+			<T as Config>::Currency::transfer(from, to, reducible, Preservation::Expendable)
 				.defensive()
 				.map_err(|_| Error::<T>::FailedToTransfer)?;
-
-			// Apply consumer refs
-			frame_system::Account::<T>::mutate(to, |acc| {
-				acc.references.legacy_consumers =
-					acc.references.legacy_consumers.saturating_add(consumers);
-			});
 
 			// Reapply the holds
 			for hold in &holds {
