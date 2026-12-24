@@ -151,8 +151,8 @@ parameter_types! {
 	pub static Pages: PageIndex = 3;
 	pub static UnsignedPhase: BlockNumber = 5;
 	pub static SignedPhase: BlockNumber = 5;
-	/// If set, the value of [`SignedValidationPhase`].
-	pub static SignedValidationPhaseOverride: Option<BlockNumber> = None;
+	/// `Pages * (SignedMaxSubmissions + 1)`: the shortest window the signed pallet accepts.
+	pub static SignedValidationPhase: BlockNumber = 12;
 
 	pub static FallbackMode: FallbackModes = FallbackModes::Emergency;
 	pub static MinerTxPriority: u64 = 100;
@@ -181,26 +181,6 @@ parameter_types! {
 
 ord_parameter_types! {
 	pub const Manager: AccountId = 7;
-}
-
-/// The signed validation phase. Unless set, the shortest one the signed pallet accepts:
-/// `Pages * (MaxSubmissions + 1)`.
-pub struct SignedValidationPhase;
-impl SignedValidationPhase {
-	pub fn get() -> BlockNumber {
-		SignedValidationPhaseOverride::get().unwrap_or_else(|| {
-			(Pages::get() * (signed::SignedMaxSubmissions::get() + 1)) as BlockNumber
-		})
-	}
-
-	pub fn set(phase: BlockNumber) {
-		SignedValidationPhaseOverride::set(Some(phase));
-	}
-}
-impl Get<BlockNumber> for SignedValidationPhase {
-	fn get() -> BlockNumber {
-		SignedValidationPhase::get()
-	}
 }
 
 impl Get<Phase<Runtime>> for AreWeDone {
