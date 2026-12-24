@@ -136,6 +136,9 @@ impl multi_block::Config for Runtime {
 	type Fallback = frame_election_provider_support::onchain::OnChainExecution<OnChainConfig>;
 	// Revert back to signed phase if nothing is submitted and queued, so we prolong the election.
 	type AreWeDone = multi_block::RevertToSignedIfNotQueuedOf<Self>;
+	// Run signed again if a submission was slashed and nothing is queued, rather than leaving the
+	// result to the unsigned phase.
+	type IsSignedDone = multi_block::RerunSignedIfSlashedAndNotQueuedOf<Self>;
 	type OnRoundRotation = multi_block::CleanRound<Self>;
 	type Signed = MultiBlockElectionSigned;
 	type WeightInfo = weights::pallet_election_provider_multi_block::WeightInfo<Runtime>;

@@ -156,6 +156,14 @@ impl<T: Config> crate::types::SignedInterface for Pallet<T> {
 	fn has_leader(round: u32) -> bool {
 		Submissions::<T>::has_leader(round)
 	}
+
+	fn slashed_in_pass() -> bool {
+		SlashedInPass::<T>::get()
+	}
+
+	fn on_new_pass() {
+		SlashedInPass::<T>::kill();
+	}
 }
 
 impl<T: Config> SolutionDataProvider for Pallet<T> {
@@ -436,6 +444,14 @@ pub mod pallet {
 	#[pallet::storage]
 	pub type UnpaidRewards<T: Config> =
 		StorageValue<_, BoundedVec<UnpaidReward<T>, ConstU32<MAX_UNPAID_REWARDS>>, ValueQuery>;
+
+	/// Whether a submission was rejected, and so slashed, in the current signed pass.
+	///
+	/// A pass is one [`crate::types::Phase::Signed`] and the
+	/// [`crate::types::Phase::SignedValidation`] that follows it. Reset when a pass begins. Read by
+	/// [`crate::RerunSignedIfSlashedAndNotQueuedOf`].
+	#[pallet::storage]
+	pub type SlashedInPass<T: Config> = StorageValue<_, bool, ValueQuery>;
 
 	/// Wrapper type for signed submissions.
 	///
@@ -1178,6 +1194,12 @@ pub mod pallet {
 impl<T: Config> Pallet<T> {
 	#[cfg(any(feature = "try-runtime", test, feature = "runtime-benchmarks"))]
 	pub(crate) fn do_try_state(_n: BlockNumberFor<T>) -> Result<(), sp_runtime::TryRuntimeError> {
+		// submissions are only slashed in `SignedValidation`, and the flag is reset when a pass
+		// begins.
+		ensure!(
+			!(crate::Pallet::<T>::current_phase().is_signed() && SlashedInPass::<T>::get()),
+			"a slash is recorded in a signed phase"
+		);
 		Submissions::<T>::sanity_check_round(Self::current_round())
 	}
 
@@ -1297,6 +1319,8 @@ impl<T: Config> Pallet<T> {
 		if let Some((loser, metadata)) =
 			Submissions::<T>::take_leader_with_data(current_round).defensive()
 		{
+			SlashedInPass::<T>::put(true);
+
 			// Slash the deposit.
 			// Note that an invulnerable is not expelled from the list despite the slashing.
 			// Removal should occur only through governance, not automatically. An operational or

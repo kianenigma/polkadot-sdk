@@ -141,6 +141,14 @@ pub enum AreWeDoneModes {
 	BackToSigned,
 }
 
+#[derive(Clone, Debug)]
+pub enum IsSignedDoneModes {
+	/// [`SignedAlwaysDone`].
+	Always,
+	/// [`RerunSignedIfSlashedAndNotQueuedOf`].
+	Rerun,
+}
+
 parameter_types! {
 	// The block at which we emit the start signal. This is used in `roll_next`, which is used all
 	// across tests. The number comes across as a bit weird, but this is mainly due to backwards
@@ -177,6 +185,7 @@ parameter_types! {
 	#[derive(Encode, Decode, PartialEq, Eq, Debug, scale_info::TypeInfo, MaxEncodedLen)]
 	pub static MaxWinnersPerPage: u32 = (staking::Targets::get().len() as u32).min(staking::DesiredTargets::get());
 	pub static AreWeDone: AreWeDoneModes = AreWeDoneModes::Proceed;
+	pub static IsSignedDone: IsSignedDoneModes = IsSignedDoneModes::Always;
 }
 
 ord_parameter_types! {
@@ -188,6 +197,15 @@ impl Get<Phase<Runtime>> for AreWeDone {
 		match <Self as Get<AreWeDoneModes>>::get() {
 			AreWeDoneModes::BackToSigned => RevertToSignedIfNotQueuedOf::<Runtime>::get(),
 			AreWeDoneModes::Proceed => ProceedRegardlessOf::<Runtime>::get(),
+		}
+	}
+}
+
+impl Get<bool> for IsSignedDone {
+	fn get() -> bool {
+		match <Self as Get<IsSignedDoneModes>>::get() {
+			IsSignedDoneModes::Always => <SignedAlwaysDone as Get<bool>>::get(),
+			IsSignedDoneModes::Rerun => RerunSignedIfSlashedAndNotQueuedOf::<Runtime>::get(),
 		}
 	}
 }
@@ -238,6 +256,7 @@ impl crate::Config for Runtime {
 	type ManagerOrigin = frame_system::EnsureSignedBy<Manager, AccountId>;
 	type Pages = Pages;
 	type AreWeDone = AreWeDone;
+	type IsSignedDone = IsSignedDone;
 	type Signed = SignedPallet;
 	type OnRoundRotation = CleanRound<Self>;
 	type WeightInfo = ();
@@ -449,6 +468,10 @@ impl ExtBuilder {
 	}
 	pub(crate) fn are_we_done(self, mode: AreWeDoneModes) -> Self {
 		AreWeDone::set(mode);
+		self
+	}
+	pub(crate) fn is_signed_done(self, mode: IsSignedDoneModes) -> Self {
+		IsSignedDone::set(mode);
 		self
 	}
 	pub(crate) fn build_unchecked(self) -> sp_io::TestExternalities {

@@ -172,6 +172,18 @@
 //! Signed phase is when an offchain miner, aka, `polkadot-staking-miner` should operate upon. See
 //! [`signed`] for more information.
 //!
+//! A signed _pass_ is one [`crate::types::Phase::Signed`] and the
+//! [`crate::types::Phase::SignedValidation`] that follows it. At the end of a pass,
+//! [`Config::IsSignedDone`] decides whether the election moves on, or whether a new pass starts on
+//! the same snapshot and in the same round. Two implementations are provided:
+//!
+//! * [`SignedAlwaysDone`]: always move on, to the unsigned phase if there is one, otherwise to
+//!   [`Config::AreWeDone`].
+//! * [`RerunSignedIfSlashedAndNotQueuedOf`]: start a new pass if a submission was slashed in this
+//!   pass and nothing is queued. Filling the queue with false claims then only buys a delay, paid
+//!   with a slashed deposit per false claim and pass, and the unsigned phase never decides the
+//!   result alone after such a pass. Passes are not capped.
+//!
 //! ## Unsigned Phase
 //!
 //! Unsigned phase is a built-in fallback in which validators may submit a single page election,
@@ -411,6 +423,29 @@ impl<T: Config, Queued: Get<Phase<T>>, NotQueued: Get<Phase<T>>> Get<Phase<T>>
 	}
 }
 
+/// A [`Config::IsSignedDone`] that always reports the signed part as done: the election moves on
+/// after [`crate::types::Phase::SignedValidation`] as if there was no such hook.
+pub type SignedAlwaysDone = frame_support::traits::ConstBool<true>;
+
+/// A [`Config::IsSignedDone`] that runs the signed phase again if, in the signed pass that just
+/// ended, at least one submission was slashed, and no solution is queued.
+///
+/// A pass is one [`crate::types::Phase::Signed`] and the [`crate::types::Phase::SignedValidation`]
+/// that follows it. The number of passes is not capped.
+pub struct RerunSignedIfSlashedAndNotQueuedOf<T>(core::marker::PhantomData<T>);
+
+impl<T: Config> Get<bool> for RerunSignedIfSlashedAndNotQueuedOf<T> {
+	fn get() -> bool {
+		// Also require that no submission is left unverified, so that a new pass starts with an
+		// empty queue. With a validation phase that covers the whole queue (see
+		// `signed::Pallet::min_signed_validation_phase`), this always holds once nothing is queued.
+		let rerun = T::Signed::slashed_in_pass() &&
+			<T::Verifier as verifier::Verifier>::queued_score().is_none() &&
+			!T::Signed::has_leader(Pallet::<T>::round());
+		!rerun
+	}
+}
+
 /// Internal errors of the pallet. This is used in the implementation of [`ElectionProvider`].
 ///
 /// Note that this is different from [`pallet::Error`].
@@ -624,6 +659,15 @@ pub mod pallet {
 		///
 		/// Common implementation is [`ProceedRegardlessOf`] or [`RevertToSignedIfNotQueuedOf`].
 		type AreWeDone: Get<Phase<Self>>;
+
+		/// Whether the signed part of the election is done, asked at the end of
+		/// [`crate::types::Phase::SignedValidation`].
+		///
+		/// If `true`, the election moves on as without this hook: to the unsigned phase if there is
+		/// one, otherwise to [`Config::AreWeDone`]. If `false`, a new
+		/// [`crate::types::Phase::Signed`] of full length starts, on the same snapshot and in the
+		/// same round.
+		type IsSignedDone: Get<bool>;
 
 		/// The weight of the pallet.
 		type WeightInfo: WeightInfo;
@@ -1433,6 +1477,10 @@ impl<T: Config> Pallet<T> {
 			log!(trace, "transitioning phase from {:?} to {:?}", from, to);
 		}
 		<CurrentPhase<T>>::put(to);
+
+		if to.is_signed() && !from.is_signed() {
+			T::Signed::on_new_pass();
+		}
 	}
 
 	/// Perform all the basic checks that are independent of the snapshot. To be more specific,

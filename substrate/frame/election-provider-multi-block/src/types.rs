@@ -351,7 +351,12 @@ impl<T: crate::Config> Phase<T> {
 			Self::SignedValidation(zero)
 				if zero == BlockNumberFor::<T>::zero() && Self::verifier_done() =>
 			{
-				if let Some(unsigned_duration) = T::UnsignedPhase::get().checked_sub(&One::one()) {
+				if !T::IsSignedDone::get() {
+					// run the signed phase again, on the same snapshot.
+					crate::GetSigned::<T>::get()
+				} else if let Some(unsigned_duration) =
+					T::UnsignedPhase::get().checked_sub(&One::one())
+				{
 					Self::Unsigned(unsigned_duration)
 				} else {
 					Self::are_we_done()
@@ -434,6 +439,15 @@ impl<T: crate::Config> Phase<T> {
 pub trait SignedInterface {
 	/// Returns `true` if there is a candidate solution to be verified.
 	fn has_leader(round: u32) -> bool;
+
+	/// Returns `true` if a submission was rejected, and so slashed, in the current signed pass.
+	///
+	/// A pass is one [`Phase::Signed`] and the [`Phase::SignedValidation`] that follows it.
+	fn slashed_in_pass() -> bool;
+
+	/// Called when a signed pass begins, i.e. when [`Phase::Signed`] is entered from another
+	/// phase.
+	fn on_new_pass();
 }
 
 #[cfg(test)]

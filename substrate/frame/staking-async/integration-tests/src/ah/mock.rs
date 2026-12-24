@@ -405,6 +405,7 @@ impl multi_block::Config for Runtime {
 	type Verifier = MultiBlockVerifier;
 	type Signed = MultiBlockSigned;
 	type AreWeDone = multi_block::ProceedRegardlessOf<Self>;
+	type IsSignedDone = multi_block::SignedAlwaysDone;
 	type OnRoundRotation = multi_block::CleanRound<Self>;
 	type WeightInfo = super::weights::MultiBlockElectionWeightInfo;
 }
