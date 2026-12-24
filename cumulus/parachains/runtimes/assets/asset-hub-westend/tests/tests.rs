@@ -3681,8 +3681,8 @@ mod remote_test {
 				.iter()
 				.find(|(_, info)| {
 					info.refcount == 0 &&
-						info.deposit > 0 && before::NativeDepositOf::get(&pallet_account, &info.owner) ==
-						0
+						info.deposit > 0 &&
+						before::NativeDepositOf::get(&pallet_account, &info.owner) == 0
 				})
 				.map(|(hash, info)| (*hash, info.owner.clone(), info.deposit));
 
@@ -5023,5 +5023,76 @@ fn wnd_teleports_with_bulletin_as_a_system_chain() {
 			// WHEN Asset Hub checks it as a teleport THEN it is not trusted
 			assert!(!IsTeleporter::contains(asset, &origin));
 		}
+	});
+}
+
+/// An account that was stored before references had names gets them by a call that anyone can make.
+#[test]
+fn poke_old_account_works() {
+	use asset_hub_westend_runtime::RuntimeReferenceReason as Reason;
+	use frame_support::{dispatch::Pays, traits::fungible::Mutate};
+	use frame_system::{StoredReferences, UnnamedCounts};
+	use pallet_assets::ReferenceReason::{Asset as AssetReason, SufficientAsset};
+	use pallet_balances::ReferenceReason::ExistentialDeposit as Ed;
+
+	ExtBuilder::<Runtime>::default().build().execute_with(|| {
+		let (alice, bob) = (AccountId::from(ALICE), AccountId::from([2u8; 32]));
+		for (id, is_sufficient) in [(1, false), (2, true), (3, false)] {
+			assert_ok!(Assets::force_create(
+				RuntimeHelper::root_origin(),
+				id.into(),
+				alice.clone().into(),
+				is_sufficient,
+				1
+			));
+		}
+		assert_ok!(Balances::mint_into(&bob, 10 * ExistentialDeposit::get()));
+		for id in [1, 2, 3] {
+			assert_ok!(Assets::mint(
+				RuntimeHelper::origin_of(alice.clone()),
+				id.into(),
+				bob.clone().into(),
+				100
+			));
+		}
+		let named = || {
+			let mut references = System::account_details(bob.clone()).references;
+			references.sort_by_key(|(reason, _)| reason.encode());
+			references
+		};
+		let expected = named();
+		assert_eq!(
+			expected,
+			vec![
+				(Reason::Balances(Ed), 1),
+				(Reason::Assets(AssetReason), 2),
+				(Reason::Assets(SufficientAsset), 1),
+			]
+		);
+
+		// Store it the way it was done before.
+		for (id, reason) in [
+			(1, pallet_assets::ExistenceReason::Consumer),
+			(2, pallet_assets::ExistenceReason::Sufficient),
+			(3, pallet_assets::ExistenceReason::Consumer),
+		] {
+			pallet_assets::Account::<Runtime, TrustBackedAssetsInstance>::mutate(
+				id,
+				&bob,
+				|account| account.as_mut().unwrap().reason = reason,
+			);
+		}
+		frame_system::Account::<Runtime>::mutate(&bob, |account| {
+			let counts = UnnamedCounts { consumers: 2, providers: 1, sufficients: 1 };
+			account.references = StoredReferences::Unnamed(counts);
+		});
+		assert_ne!(named(), expected);
+
+		let mut hints = frame_system::HintsOf::<Runtime>::default();
+		hints.1 = vec![1, 2, 3].try_into().unwrap();
+		let poke = System::poke_account(RuntimeHelper::origin_of(alice), bob.clone(), hints.into());
+		assert_eq!(poke.unwrap().pays_fee, Pays::No);
+		assert_eq!(named(), expected);
+		assert_eq!(Assets::balance(1, &bob), 100);
 	});
 }

@@ -214,12 +214,6 @@ parameter_types! {
 		.avg_block_initialization(AVERAGE_ON_INITIALIZE_RATIO)
 		.build_or_panic();
 	pub const SS58Prefix: u8 = 42;
-	/// Stored in every account, so a slot must keep its meaning forever.
-	pub const ReferenceSlots: &'static [(u8, RuntimeReferenceReason)] = &[
-		(0, RuntimeReferenceReason::Balances(pallet_balances::ReferenceReason::ExistentialDeposit)),
-		(1, RuntimeReferenceReason::Balances(pallet_balances::ReferenceReason::Encumbered)),
-		(2, RuntimeReferenceReason::Session(pallet_session::ReferenceReason::Keys)),
-	];
 }
 
 // Configure FRAME pallets to include in runtime.
@@ -239,13 +233,23 @@ impl frame_system::Config for Runtime {
 	type ExtensionsWeightInfo = weights::frame_system_extensions::WeightInfo<Runtime>;
 	type SS58Prefix = SS58Prefix;
 	type OnSetCode = cumulus_pallet_parachain_system::ParachainSetCode<Self>;
-	type MaxConsumers = frame_support::traits::ConstU32<16>;
+	// Everyone pays the fee for what they send, and nothing else is affected by it.
+	type MaxConsumers = frame_support::traits::ConstU32<{ u32::MAX }>;
+	type ReferenceNaming = (
+		Balances,
+		Assets,
+		ForeignAssets,
+		PoolAssets,
+		Session,
+		Nfts,
+		Uniques,
+		DelegatedStaking,
+		Revive,
+	);
 	type MultiBlockMigrator = MultiBlockMigrations;
 	type SingleBlockMigrations = Migrations;
 	type OnNewAccount = pallet_revive::AutoMapper<Runtime>;
 	type OnKilledAccount = pallet_revive::AutoMapper<Runtime>;
-	type OnAccountDataDropped = Balances;
-	type ReferenceSlots = frame_system::FixedReferenceSlots<ReferenceSlots>;
 }
 
 impl cumulus_pallet_weight_reclaim::Config for Runtime {
@@ -1005,10 +1009,11 @@ impl InstanceFilter<RuntimeCall> for ProxyType {
 						RuntimeCall::Proxy(pallet_proxy::Call::add_proxy {
 							proxy_type: ProxyType::StakingOperator,
 							..
-						}) | RuntimeCall::Proxy(pallet_proxy::Call::remove_proxy {
-						proxy_type: ProxyType::StakingOperator,
-						..
-					})
+						}) |
+						RuntimeCall::Proxy(pallet_proxy::Call::remove_proxy {
+							proxy_type: ProxyType::StakingOperator,
+							..
+						})
 				)
 			},
 			ProxyType::NominationPools => {
@@ -1021,9 +1026,11 @@ impl InstanceFilter<RuntimeCall> for ProxyType {
 					RuntimeCall::Staking(pallet_staking_async::Call::kick { .. }) |
 					RuntimeCall::StakingRcClient(
 						pallet_staking_async_rc_client::Call::set_keys { .. }
-					) | RuntimeCall::StakingRcClient(
-					pallet_staking_async_rc_client::Call::purge_keys { .. }
-				) | RuntimeCall::Session(pallet_session::Call::set_keys { .. }) |
+					) |
+					RuntimeCall::StakingRcClient(
+						pallet_staking_async_rc_client::Call::purge_keys { .. }
+					) |
+					RuntimeCall::Session(pallet_session::Call::set_keys { .. }) |
 					RuntimeCall::Session(pallet_session::Call::purge_keys { .. }) |
 					RuntimeCall::Utility(pallet_utility::Call::batch { .. }) |
 					RuntimeCall::Utility(pallet_utility::Call::batch_all { .. }) |
@@ -1956,9 +1963,9 @@ impl EthExtra for EthExtraImpl {
 				Runtime,
 				pallet_asset_conversion_tx_payment::ChargeAssetTxPayment<Runtime>,
 			>::new_skip_pgas(
-				pallet_asset_conversion_tx_payment::ChargeAssetTxPayment::<Runtime>::from(
-					tip, None,
-				),
+				pallet_asset_conversion_tx_payment::ChargeAssetTxPayment::<
+				Runtime,
+			>::from(tip, None)
 			),
 			frame_metadata_hash_extension::CheckMetadataHash::<Runtime>::new(false),
 			pallet_revive::evm::tx_extension::SetOrigin::<Runtime>::new_from_eth_transaction(),

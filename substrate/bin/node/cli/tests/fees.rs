@@ -122,9 +122,13 @@ fn fee_multiplier_increases_and_decreases_on_big_weight() {
 }
 
 fn new_account_info(free_dollars: u128) -> Vec<u8> {
-	frame_system::AccountInfo {
+	frame_system::AccountInfo::<_, _, ()> {
 		nonce: 0u32,
-		references: frame_system::AccountReferences::legacy(0, 1, 0),
+		references: frame_system::StoredReferences::Unnamed(frame_system::UnnamedCounts {
+			consumers: 0,
+			providers: 1,
+			sufficients: 0,
+		}),
 		data: (free_dollars * DOLLARS, 0 * DOLLARS, 0 * DOLLARS, 1u128 << 127),
 	}
 	.encode()
