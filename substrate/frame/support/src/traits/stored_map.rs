@@ -39,14 +39,6 @@ pub trait StoredMap<K, T: Default> {
 
 	// Everything past here has a default implementation.
 
-	/// Whether an item may stay in place for as long as the account `k` exists, even if the item
-	/// alone would not justify keeping it.
-	///
-	/// If `true`, the store takes care of the item when the account is deleted.
-	fn keeps_leftovers() -> bool {
-		false
-	}
-
 	/// Mutate the item.
 	fn mutate<R>(k: &K, f: impl FnOnce(&mut T) -> R) -> Result<R, DispatchError> {
 		Self::mutate_exists(k, |maybe_account| match maybe_account {

@@ -267,6 +267,11 @@ fn associated_types_metadata() {
                     " pallet does regardless).",
                 ]),
             },
+			PalletAssociatedTypeMetadataIR {
+				name: "RuntimeReferenceReason",
+				ty: meta_type::<RuntimeReferenceReason>(),
+				docs: maybe_docs(vec![" The aggregated named reasons for referencing an account."]),
+			},
 		]
 	);
 }

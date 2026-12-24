@@ -16,7 +16,7 @@
 // limitations under the License
 
 use super::composite_helper;
-use crate::construct_runtime::Pallet;
+use crate::construct_runtime::{Pallet, SYSTEM_PALLET_NAME};
 use proc_macro2::TokenStream;
 use quote::quote;
 
@@ -27,7 +27,10 @@ pub fn expand_outer_reference_reason(pallet_decls: &[Pallet], scrate: &TokenStre
 	let mut names = Vec::new();
 	let mut counts = Vec::new();
 	for decl in pallet_decls {
-		if decl.find_part("ReferenceReason").is_some() {
+		// The config of `frame_system` needs its reasons, so they are there even if the parts of
+		// the pallet are listed without them.
+		let is_system = decl.name == SYSTEM_PALLET_NAME;
+		if is_system || decl.find_part("ReferenceReason").is_some() {
 			let name = &decl.name;
 			let path = &decl.path;
 			let instance = decl.instance.as_ref();
@@ -78,30 +81,6 @@ pub fn expand_outer_reference_reason(pallet_decls: &[Pallet], scrate: &TokenStre
 				match *self {
 					#( Self::#names(ref inner) => #scrate::traits::AccountReference::kind(inner), )*
 				}
-			}
-
-			#[allow(unused_mut, unused_variables, unused_assignments)]
-			fn index(&self) -> u32 {
-				let mut offset = 0u32;
-				#(
-					if let Self::#names(inner) = self {
-						return offset + #scrate::traits::AccountReference::index(inner);
-					}
-					offset += #counts;
-				)*
-				offset
-			}
-
-			#[allow(unused_mut, unused_variables, unused_assignments)]
-			fn from_index(index: u32) -> Option<Self> {
-				let mut index = index;
-				#(
-					if index < #counts {
-						return #scrate::traits::AccountReference::from_index(index).map(Self::#names);
-					}
-					index -= #counts;
-				)*
-				None
 			}
 		}
 

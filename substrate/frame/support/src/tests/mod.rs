@@ -58,6 +58,16 @@ pub mod frame_system {
 	#[pallet::pallet]
 	pub struct Pallet<T>(_);
 
+	/// Every system pallet needs this, even if it is empty.
+	#[pallet::composite_enum]
+	pub enum ReferenceReason {}
+
+	impl crate::traits::AccountReference for ReferenceReason {
+		fn kind(&self) -> crate::traits::ReferenceKind {
+			match *self {}
+		}
+	}
+
 	#[pallet::config(with_default, frame_system_config)]
 	#[pallet::disable_frame_system_supertrait_check]
 	pub trait Config: 'static {

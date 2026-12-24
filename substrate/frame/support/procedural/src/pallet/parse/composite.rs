@@ -186,18 +186,11 @@ impl CompositeDef {
 		let composite_keyword =
 			syn::parse2::<keyword::CompositeKeyword>(item.ident.to_token_stream())?;
 
-		// The number of reference reasons is used to enumerate them, so it must not include the
-		// hidden `__Ignore` variant.
-		let ignored_variants =
-			matches!(composite_keyword, keyword::CompositeKeyword::ReferenceReason(_)) &&
-				has_instance;
-		let variant_count = item.variants.len() as u32 - ignored_variants as u32;
-
 		Ok(CompositeDef {
 			composite_keyword,
 			attr_span,
 			generics: item.generics.clone(),
-			variant_count,
+			variant_count: item.variants.len() as u32,
 			ident: item.ident.clone(),
 		})
 	}
