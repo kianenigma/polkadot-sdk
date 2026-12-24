@@ -676,7 +676,10 @@ fn receive_deposit_writes_nothing_if_it_fails() {
 		// for anew, so that the hold has to leave it its existential deposit.
 		frame_system::Account::<Test>::mutate(1, |account| {
 			account.data.free = 0;
-			account.providers = 0;
+			account.references = System::without_references(
+				account.references,
+				[pallet_balances::ReferenceReason::<()>::ExistentialDeposit],
+			);
 		});
 
 		assert_noop!(receive_deposit(ch(1, 2), Sender, 30), TokenError::FundsUnavailable);

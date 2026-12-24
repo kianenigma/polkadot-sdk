@@ -1171,13 +1171,12 @@ fn claim_trapped_assets(who: AccountId, assets: Assets) -> bool {
 	.is_ok()
 }
 
-/// Uses up the consumer references of the trap account: `ALICE` traps one unit of as many
-/// distinct non-sufficient assets as the trap account can hold through consumer references.
+/// Limits the number of items per account, and uses them up in the trap account: `ALICE` traps
+/// one unit of as many distinct non-sufficient assets as the trap account can hold.
 /// Returns how many that is.
 fn fill_trap_account_consumers() -> u32 {
-	use frame_support::traits::Get;
-	// `pallet_assets` always leaves one consumer reference unused.
-	let slots = <<Test as frame_system::Config>::MaxConsumers as Get<u32>>::get() - 1;
+	let slots = 15;
+	MaxItems::set(slots);
 	for index in 0..slots {
 		let id = non_sufficient_asset(1_000 + index as u128, 1, ALICE, 1);
 		trap_assets(ALICE, (id, 1u128).into());
@@ -1202,8 +1201,8 @@ fn trap_failed_event_emitted(origin: &Location, id: &Location, amount: u128) -> 
 	})
 }
 
-/// The trap account holds each non-sufficient asset through a consumer reference, of which it
-/// has a limited number. Anyone can use them all up by trapping the minimum balance of enough
+/// The trap account holds each non-sufficient asset as an item, of which a runtime can limit the
+/// number. If it does, anyone can use them all up by trapping the minimum balance of enough
 /// distinct non-sufficient assets. From then on, another non-sufficient asset is burned when
 /// trapped, unless an account was created for it in the trap account beforehand with
 /// `touch_other`.

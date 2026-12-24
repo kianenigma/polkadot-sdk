@@ -512,10 +512,10 @@ pub mod pallet {
 			let missing = <T as Config>::Currency::unreserve(from, unnamed_reserve);
 			defensive_assert!(missing == 0, "Should have unreserved the full amount");
 
-			// Set consumer refs to zero
-			let consumers = frame_system::Pallet::<T>::consumers(from);
-			frame_system::Account::<T>::mutate(from, |acc| {
-				acc.consumers = 0;
+			// Move the unnamed consumer refs. The named ones belong to a pallet that stores more
+			// about the account, so if there are any left, then the transfer below fails.
+			let consumers = frame_system::Account::<T>::mutate(from, |acc| {
+				core::mem::take(&mut acc.references.legacy_consumers)
 			});
 			// We dont handle sufficients and there should be none
 			ensure!(frame_system::Pallet::<T>::sufficients(from) == 0, Error::<T>::InternalError);
@@ -540,7 +540,8 @@ pub mod pallet {
 
 			// Apply consumer refs
 			frame_system::Account::<T>::mutate(to, |acc| {
-				acc.consumers += consumers;
+				acc.references.legacy_consumers =
+					acc.references.legacy_consumers.saturating_add(consumers);
 			});
 
 			// Reapply the holds

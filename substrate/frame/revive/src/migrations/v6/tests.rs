@@ -490,8 +490,8 @@ fn post_upgrade_checks_every_contract_account() {
 		assert_eq!(post_upgrade(state.clone()), Ok(()));
 		let set_refs = |refs: Refs| {
 			frame_system::Account::<Test>::mutate(&account, |info| {
-				info.providers = refs.providers;
-				info.consumers = refs.consumers;
+				info.references =
+					frame_system::AccountReferences::legacy(refs.consumers, refs.providers, 0);
 			})
 		};
 		let converted = refs(&account);
@@ -517,8 +517,7 @@ fn post_upgrade_checks_every_contract_account() {
 		let row = AccountInfoOf::<Test>::take(addr).expect("the contract has a row");
 		AccountInfoOf::<Test>::insert(other, row);
 		frame_system::Account::<Test>::mutate(&other_account, |info| {
-			info.providers = providers;
-			info.consumers = consumers;
+			info.references = frame_system::AccountReferences::legacy(consumers, providers, 0);
 		});
 		assert_eq!(post_upgrade(state.clone()), not_converted);
 		let row = AccountInfoOf::<Test>::take(other).expect("the row was moved here");

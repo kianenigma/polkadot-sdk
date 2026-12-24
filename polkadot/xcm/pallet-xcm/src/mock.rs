@@ -312,7 +312,25 @@ impl frame_system::Config for Test {
 	type SystemWeightInfo = ();
 	type SS58Prefix = ();
 	type OnSetCode = ();
-	type MaxConsumers = frame_support::traits::ConstU32<16>;
+	type MaxConsumers = TestLimits;
+}
+
+parameter_types! {
+	/// The number of non-sufficient assets that an account can hold.
+	pub static MaxItems: u32 = u16::MAX as u32;
+}
+
+pub struct TestLimits;
+impl frame_system::ConsumerLimits for TestLimits {
+	fn max_consumers() -> u32 {
+		16
+	}
+	fn max_overflow() -> u32 {
+		16
+	}
+	fn max_items() -> u32 {
+		MaxItems::get()
+	}
 }
 
 parameter_types! {

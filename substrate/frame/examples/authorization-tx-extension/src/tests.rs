@@ -80,7 +80,7 @@ fn create_asset_works() {
 		// Manually pay for Alice's nonce.
 		frame_system::Account::<Runtime>::mutate(&alice_account, |info| {
 			info.nonce = initial_nonce;
-			info.providers = 1;
+			info.references.legacy_providers = 1;
 		});
 		// Check should pass.
 		let xt = <UncheckedExtrinsic as Checkable<IdentityLookup<AccountId>>>::check(
@@ -174,7 +174,7 @@ fn create_coowned_asset_works() {
 		// Manually pay for Charlie's nonce.
 		frame_system::Account::<Runtime>::mutate(&charlie_account, |info| {
 			info.nonce = initial_nonce;
-			info.providers = 1;
+			info.references.legacy_providers = 1;
 		});
 		// Check should pass.
 		let xt = <UncheckedExtrinsic as Checkable<IdentityLookup<AccountId>>>::check(
@@ -269,7 +269,7 @@ fn inner_authorization_works() {
 		// Manually pay for Charlie's nonce.
 		frame_system::Account::<Runtime>::mutate(charlie_account, |info| {
 			info.nonce = initial_nonce;
-			info.providers = 1;
+			info.references.legacy_providers = 1;
 		});
 		// Check should pass.
 		let xt = <UncheckedExtrinsic as Checkable<IdentityLookup<AccountId>>>::check(

@@ -190,7 +190,7 @@ fn panic_execution_with_foreign_code_gives_error() {
 	t.insert(
 		<frame_system::Account<Runtime>>::hashed_key_for(alice()),
 		AccountInfo::<<Runtime as frame_system::Config>::Nonce, _> {
-			providers: 1,
+			references: frame_system::AccountReferences::legacy(0, 1, 0),
 			data: (69u128, 0u128, 0u128, 1u128 << 127),
 			..Default::default()
 		}
@@ -214,7 +214,7 @@ fn bad_extrinsic_with_native_equivalent_code_gives_error() {
 	t.insert(
 		<frame_system::Account<Runtime>>::hashed_key_for(alice()),
 		AccountInfo::<<Runtime as frame_system::Config>::Nonce, _> {
-			providers: 1,
+			references: frame_system::AccountReferences::legacy(0, 1, 0),
 			data: (69u128, 0u128, 0u128, 1u128 << 127),
 			..Default::default()
 		}
@@ -238,7 +238,7 @@ fn successful_execution_with_native_equivalent_code_gives_ok() {
 	t.insert(
 		<frame_system::Account<Runtime>>::hashed_key_for(alice()),
 		AccountInfo::<<Runtime as frame_system::Config>::Nonce, _> {
-			providers: 1,
+			references: frame_system::AccountReferences::legacy(0, 1, 0),
 			data: (111 * DOLLARS, 0u128, 0u128, 1u128 << 127),
 			..Default::default()
 		}
@@ -279,7 +279,7 @@ fn successful_execution_with_foreign_code_gives_ok() {
 	t.insert(
 		<frame_system::Account<Runtime>>::hashed_key_for(alice()),
 		AccountInfo::<<Runtime as frame_system::Config>::Nonce, _> {
-			providers: 1,
+			references: frame_system::AccountReferences::legacy(0, 1, 0),
 			data: (111 * DOLLARS, 0u128, 0u128, 1u128 << 127),
 			..Default::default()
 		}
@@ -658,7 +658,7 @@ fn successful_execution_gives_ok() {
 	t.insert(
 		<frame_system::Account<Runtime>>::hashed_key_for(alice()),
 		AccountInfo::<<Runtime as frame_system::Config>::Nonce, _> {
-			providers: 1,
+			references: frame_system::AccountReferences::legacy(0, 1, 0),
 			data: (111 * DOLLARS, 0u128, 0u128, 1u128 << 127),
 			..Default::default()
 		}

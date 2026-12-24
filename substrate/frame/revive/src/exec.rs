@@ -2138,8 +2138,7 @@ where
 		if T::Currency::balance(to) >= <T as Config>::Currency::minimum_balance() {
 			return false;
 		}
-		let account = frame_system::Account::<T>::get(to);
-		account.providers > 0 || account.sufficients == 0
+		System::<T>::providers(to) > 0 || System::<T>::sufficients(to) == 0
 	}
 
 	/// Refunds `meter` the charge for an existential deposit that [`Self::new_frame`] made on it,

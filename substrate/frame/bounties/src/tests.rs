@@ -617,9 +617,7 @@ fn close_bounty_with_random_references_works() {
 			hypothetically!({
 				// Completely mess up the account's references and check that closing still works
 				frame_system::Account::<Test>::mutate(&pot, |a| {
-					a.sufficients = s;
-					a.consumers = c;
-					a.providers = p;
+					a.references = frame_system::AccountReferences::legacy(c, p, s);
 				});
 
 				// Bounty acc has all the balances

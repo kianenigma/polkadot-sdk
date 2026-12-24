@@ -2081,7 +2081,7 @@ fn add_remove_authorizer_manages_system_providers() {
 	// `remove_exhausted_authorizer` also dec's.
 	new_test_ext().execute_with(|| {
 		let who = 77u64;
-		let providers_of = |a| frame_system::Account::<Test>::get(a).providers;
+		let providers_of = |a| System::providers(&a);
 		assert_eq!(providers_of(who), 0);
 
 		assert_ok!(TransactionStorage::add_authorizer(
