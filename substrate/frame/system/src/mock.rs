@@ -86,54 +86,96 @@ impl OnKilledAccount<u64> for RecordKilled {
 	}
 }
 
-parameter_types! {
-	pub static Dropped: Vec<(u64, u32)> = vec![];
-}
-
-pub struct RecordDropped;
-impl OnAccountDataDropped<u64, u32> for RecordDropped {
-	const ENABLED: bool = true;
-
-	fn on_account_data_dropped(who: &u64, data: u32) {
-		// The account is already gone.
-		assert!(!System::account_exists(who));
-		Dropped::mutate(|d| d.push((*who, data)));
-	}
-}
-
-#[derive(Copy, Clone, Eq, PartialEq, Debug, Encode, Decode)]
+/// Like the `RuntimeReferenceReason` of a runtime with a few more pallets.
+#[derive(
+	Copy,
+	Clone,
+	Eq,
+	PartialEq,
+	Debug,
+	Encode,
+	Decode,
+	DecodeWithMemTracking,
+	TypeInfo,
+	MaxEncodedLen,
+)]
 pub enum TestReason {
-	Provider,
-	OtherProvider,
-	Blocking,
+	#[codec(index = 0)]
+	System(ReferenceReason),
+	#[codec(index = 1)]
+	Balance,
+	#[codec(index = 2)]
+	Delegation,
+	#[codec(index = 3)]
+	Keys,
+	#[codec(index = 4)]
+	Asset,
+	#[codec(index = 5)]
+	SufficientAsset,
+	#[codec(index = 6)]
 	Pot,
+	#[codec(index = 7)]
 	OpenPot,
 }
 
+impl From<ReferenceReason> for TestReason {
+	fn from(reason: ReferenceReason) -> Self {
+		Self::System(reason)
+	}
+}
+
 impl VariantCount for TestReason {
-	const VARIANT_COUNT: u32 = 5;
+	const VARIANT_COUNT: u32 = 10;
 }
 
 impl AccountReference for TestReason {
 	fn kind(&self) -> ReferenceKind {
 		match self {
-			Self::Provider | Self::OtherProvider => ReferenceKind::Provider,
-			Self::Blocking => ReferenceKind::Blocking,
-			Self::Pot => ReferenceKind::SystemOwned { accept_items: false },
-			Self::OpenPot => ReferenceKind::SystemOwned { accept_items: true },
+			Self::System(reason) => reason.kind(),
+			Self::Balance | Self::Delegation => ReferenceKind::Provider,
+			Self::Keys => ReferenceKind::Blocking,
+			Self::Asset => ReferenceKind::Evictable,
+			Self::SufficientAsset => ReferenceKind::Sufficient,
+			Self::Pot => ReferenceKind::SystemOwned { accept_evictable: false },
+			Self::OpenPot => ReferenceKind::SystemOwned { accept_evictable: true },
 		}
 	}
 }
 
 parameter_types! {
-	pub const TestSlots: &'static [(u8, TestReason)] = &[
-		(0, TestReason::Provider),
-		(1, TestReason::OtherProvider),
-		// Slot 2 is not used on purpose.
-		(3, TestReason::Blocking),
-		(4, TestReason::Pot),
-		(15, TestReason::OpenPot),
-	];
+	/// What the pallets know about their references.
+	pub static HasBalance: bool = false;
+	pub static HasKeys: bool = false;
+	/// The assets of the account, and whether their reference has a name.
+	pub static AssetNames: Vec<bool> = vec![];
+}
+
+pub struct NameBalanceAndKeys;
+impl NameReferences<Test> for NameBalanceAndKeys {
+	type Hints = ();
+	fn name_references(_: &u64, _: &(), naming: &mut Naming<Test>) {
+		if HasBalance::get() {
+			naming.name(TestReason::Balance);
+		}
+		if HasKeys::get() {
+			naming.name(TestReason::Keys);
+		}
+	}
+}
+
+pub struct NameAssets;
+impl NameReferences<Test> for NameAssets {
+	type Hints = frame_support::BoundedVec<u32, frame_support::traits::ConstU32<8>>;
+	fn name_references(_: &u64, assets: &Self::Hints, naming: &mut Naming<Test>) {
+		AssetNames::mutate(|names| {
+			for asset in assets {
+				if let Some(named @ false) = names.get_mut(*asset as usize) {
+					*named = true;
+					naming.name(TestReason::Asset);
+				}
+			}
+		});
+	}
 }
 
 #[derive(Debug, TypeInfo)]
@@ -159,9 +201,8 @@ impl Config for Test {
 	type Version = Version;
 	type AccountData = u32;
 	type OnKilledAccount = RecordKilled;
-	type OnAccountDataDropped = RecordDropped;
 	type RuntimeReferenceReason = TestReason;
-	type ReferenceSlots = FixedReferenceSlots<TestSlots>;
+	type ReferenceNaming = (NameBalanceAndKeys, NameAssets);
 	type MultiBlockMigrator = MockedMigrator;
 	type Nonce = TypeWithDefault<u64, DefaultNonceProvider>;
 }

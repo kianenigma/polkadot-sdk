@@ -137,9 +137,9 @@ use frame_support::{
 	pallet_prelude::Pays,
 	storage::{self, StorageStreamIter},
 	traits::{
-		AccountReference, ConstU32, Contains, EnsureOrigin, EnsureOriginWithArg, Get,
-		HandleLifetime, OnAccountDataDropped, OnKilledAccount, OnNewAccount, OnRuntimeUpgrade,
-		OriginTrait, PalletInfo, SortedMembers, StoredMap, TypedGet,
+		AccountReference, Contains, EnsureOrigin, EnsureOriginWithArg, Get, OnKilledAccount,
+		OnNewAccount, OnRuntimeUpgrade, OriginTrait, PalletInfo, ReferenceKind, SortedMembers,
+		StoredMap, TypedGet,
 	},
 	Parameter,
 };
@@ -157,6 +157,7 @@ use sp_io::TestExternalities;
 pub mod limits;
 #[cfg(test)]
 pub(crate) mod mock;
+pub mod naming;
 pub mod references;
 
 pub mod offchain;
@@ -189,8 +190,10 @@ pub use extensions::{
 pub use extensions::check_mortality::CheckMortality as CheckEra;
 pub use frame_support::dispatch::RawOrigin;
 use frame_support::traits::{Authorize, PostInherents, PostTransactions, PreInherents};
+pub use naming::{HintsOf, NameReferences, Naming, UnnamedCounts};
 pub use references::{
-	AccountReferences, AccountStatus, DataOwner, Enforcement, FixedReferenceSlots, ReferenceSlots,
+	AccountDetails, AccountInfo, AccountInfoOf, AccountStatus, ReasonOf, References,
+	StoredReferences,
 };
 use sp_core::storage::StateVersion;
 pub use weights::WeightInfo;
@@ -231,43 +234,6 @@ impl<T: Config> SetCode<T> for () {
 	fn set_code(code: Vec<u8>) -> DispatchResult {
 		<Pallet<T>>::update_code_in_storage(&code);
 		Ok(())
-	}
-}
-
-/// Numeric limits over the ability to add a consumer ref using `inc_consumers`.
-pub trait ConsumerLimits {
-	/// The number of consumers over which `inc_consumers` will cease to work.
-	fn max_consumers() -> RefCount;
-	/// The maximum number of additional consumers expected to be over be added at once using
-	/// `inc_consumers_without_limit`.
-	///
-	/// Note: This is not enforced and it's up to the chain's author to ensure this reflects the
-	/// actual situation.
-	fn max_overflow() -> RefCount;
-	/// The number of items that may be placed on one account with [`Pallet::add_item`].
-	///
-	/// They do not count towards [`ConsumerLimits::max_consumers`], and cannot prevent any other
-	/// reference.
-	fn max_items() -> RefCount {
-		u16::MAX.into()
-	}
-}
-
-impl<const Z: u32> ConsumerLimits for ConstU32<Z> {
-	fn max_consumers() -> RefCount {
-		Z
-	}
-	fn max_overflow() -> RefCount {
-		Z
-	}
-}
-
-impl<MaxNormal: Get<u32>, MaxOverflow: Get<u32>> ConsumerLimits for (MaxNormal, MaxOverflow) {
-	fn max_consumers() -> RefCount {
-		MaxNormal::get()
-	}
-	fn max_overflow() -> RefCount {
-		MaxOverflow::get()
 	}
 }
 
@@ -395,8 +361,7 @@ pub mod pallet {
 			type AccountData = ();
 			type OnNewAccount = ();
 			type OnKilledAccount = ();
-			type OnAccountDataDropped = ();
-			type ReferenceSlots = ();
+			type ReferenceNaming = ();
 			type SystemWeightInfo = ();
 			type ExtensionsWeightInfo = TestExtensionsWeight;
 			type SS58Prefix = ();
@@ -458,7 +423,8 @@ pub mod pallet {
 			/// The lookup mechanism to get account ID from whatever is passed in dispatchers.
 			type Lookup = sp_runtime::traits::AccountIdLookup<Self::AccountId, ()>;
 
-			/// The maximum number of consumers allowed on a single account. Using 128 as default.
+			/// The maximum number of evictable references on a single account. Using 128 as
+			/// default.
 			type MaxConsumers = frame_support::traits::ConstU32<128>;
 
 			/// The default data to be stored in an account.
@@ -470,11 +436,8 @@ pub mod pallet {
 			/// What to do if an account is fully reaped from the system.
 			type OnKilledAccount = ();
 
-			/// How to handle account data that is left when an account is deleted.
-			type OnAccountDataDropped = ();
-
-			/// Assign slots by the order of the reasons. Overwrite this in production.
-			type ReferenceSlots = ();
+			/// There are no old accounts whose references have to be named.
+			type ReferenceNaming = ();
 
 			/// Weight information for the extrinsics of this pallet.
 			type SystemWeightInfo = ();
@@ -695,23 +658,21 @@ pub mod pallet {
 		/// All resources should be cleaned up associated with the given account.
 		type OnKilledAccount: OnKilledAccount<Self::AccountId>;
 
-		/// Handles the [`Config::AccountData`] that is left when an account is deleted.
-		///
-		/// If this is set, then account data stays in place for as long as the account exists. If
-		/// it is `()`, then whoever owns the data removes it once the data alone does not justify
-		/// keeping the account.
-		type OnAccountDataDropped: OnAccountDataDropped<Self::AccountId, Self::AccountData>;
-
 		/// The aggregated named reasons for referencing an account.
 		#[pallet::no_default_bounds]
-		type RuntimeReferenceReason: AccountReference + Debug;
+		type RuntimeReferenceReason: AccountReference
+			+ From<ReferenceReason>
+			+ Parameter
+			+ Member
+			+ MaxEncodedLen;
 
-		/// Where in [`AccountReferences`] each [`Config::RuntimeReferenceReason`] is stored.
+		/// The pallets that have placed references on accounts before references had names.
 		///
-		/// `()` assigns slots by order, which changes when pallets are added or removed. A chain
-		/// with persistent state should use [`FixedReferenceSlots`].
+		/// A chain that has such accounts must list all pallets here whose reasons are in
+		/// [`Config::RuntimeReferenceReason`]. A reference of a pallet that is not listed stays
+		/// unnamed forever, and keeps the account from being deleted. See [`naming`].
 		#[pallet::no_default_bounds]
-		type ReferenceSlots: ReferenceSlots<Self::RuntimeReferenceReason>;
+		type ReferenceNaming: NameReferences<Self>;
 
 		/// Weight information for the extrinsics of this pallet.
 		type SystemWeightInfo: WeightInfo;
@@ -737,8 +698,14 @@ pub mod pallet {
 		#[pallet::no_default_bounds]
 		type OnSetCode: SetCode<Self>;
 
-		/// The maximum number of consumers allowed on a single account.
-		type MaxConsumers: ConsumerLimits;
+		/// The maximum number of [`Evictable`] references on a single account, such as
+		/// non-sufficient assets.
+		///
+		/// Anyone can place these on an account, so this limits how much others can store there. It
+		/// never prevents any other kind of reference.
+		///
+		/// [`Evictable`]: frame_support::traits::ReferenceKind::Evictable
+		type MaxConsumers: Get<u32>;
 
 		/// All migrations that should run in the next runtime upgrade.
 		///
@@ -778,7 +745,6 @@ pub mod pallet {
 		#[cfg(feature = "std")]
 		fn integrity_test() {
 			T::BlockWeights::get().validate().expect("The weights are invalid.");
-			references::check_slots::<T>();
 		}
 	}
 
@@ -989,6 +955,40 @@ pub mod pallet {
 				pays_fee: Pays::No,
 			})
 		}
+
+		/// Give names to the references of the account `who`, if it was stored before references
+		/// had names.
+		///
+		/// Can be called by any signed origin, and is free if anything changed. This cannot create
+		/// or delete an account, or change its balance.
+		///
+		/// - `hints`: one for each pallet that takes part, about references which it cannot find by
+		///   itself. Wrong or missing hints do no harm: a reference that no pallet claims stays as
+		///   it is, and this can be called again.
+		#[pallet::call_index(12)]
+		// CI-FAIL: needs a benchmark.
+		#[pallet::weight(Weight::zero())]
+		pub fn poke_account(
+			origin: OriginFor<T>,
+			who: T::AccountId,
+			hints: alloc::boxed::Box<HintsOf<T>>,
+		) -> DispatchResultWithPostInfo {
+			ensure_signed(origin)?;
+			let changed = Self::do_poke_account(&who, &hints);
+			Ok(if changed { Pays::No } else { Pays::Yes }.into())
+		}
+	}
+
+	#[pallet::view_functions]
+	impl<T: Config> Pallet<T> {
+		/// The account `who`, for tools which should not depend on how it is stored.
+		pub fn account_details(
+			who: T::AccountId,
+		) -> AccountDetails<T::Nonce, T::AccountData, T::RuntimeReferenceReason> {
+			let references = Self::references(&who).iter().collect();
+			let AccountInfo { nonce, data, .. } = Account::<T>::get(&who);
+			AccountDetails { nonce, data, references }
+		}
 	}
 
 	/// Event for the System pallet.
@@ -1019,6 +1019,32 @@ pub mod pallet {
 		UpgradeAuthorized { code_hash: T::Hash, check_version: bool },
 		/// An invalid authorized upgrade was rejected while trying to apply it.
 		RejectedInvalidAuthorizedUpgrade { code_hash: T::Hash, error: DispatchError },
+	}
+
+	/// The reasons for references that were placed on an account before they had names.
+	///
+	/// These cannot be placed on an account anymore. See [`naming`].
+	#[pallet::composite_enum]
+	pub enum ReferenceReason {
+		/// Something relies on the account.
+		#[codec(index = 0)]
+		UnnamedConsumer,
+		/// Something keeps the account alive.
+		#[codec(index = 1)]
+		UnnamedProvider,
+		/// Something keeps the account alive for its own purpose.
+		#[codec(index = 2)]
+		UnnamedSufficient,
+	}
+
+	impl AccountReference for ReferenceReason {
+		fn kind(&self) -> ReferenceKind {
+			match self {
+				Self::UnnamedConsumer => ReferenceKind::Blocking,
+				Self::UnnamedProvider => ReferenceKind::Provider,
+				Self::UnnamedSufficient => ReferenceKind::Sufficient,
+			}
+		}
 	}
 
 	/// Error for the System pallet
@@ -1061,13 +1087,8 @@ pub mod pallet {
 	/// The full account information for a particular account ID.
 	#[pallet::storage]
 	#[pallet::getter(fn account)]
-	pub type Account<T: Config> = StorageMap<
-		_,
-		Blake2_128Concat,
-		T::AccountId,
-		AccountInfo<T::Nonce, T::AccountData>,
-		ValueQuery,
-	>;
+	pub type Account<T: Config> =
+		StorageMap<_, Blake2_128Concat, T::AccountId, AccountInfoOf<T>, ValueQuery>;
 
 	/// Total extrinsics count for the current block.
 	#[pallet::storage]
@@ -1314,21 +1335,6 @@ fn hash69<T: AsMut<[u8]> + Default>() -> T {
 /// We use `u32` here because this index is used as index for `Events<T>`
 /// which can't contain more than `u32::MAX` items.
 type EventIndex = u32;
-
-/// Type used to encode the number of references an account has.
-pub type RefCount = u32;
-
-/// Information of an account.
-#[derive(Clone, Eq, PartialEq, Default, Debug, Encode, Decode, TypeInfo, MaxEncodedLen)]
-pub struct AccountInfo<Nonce, AccountData> {
-	/// The number of transactions this account has sent.
-	pub nonce: Nonce,
-	/// The reasons why this account exists and must keep existing.
-	pub references: AccountReferences,
-	/// The additional data that belongs to this account. Used to store the balance(s) in a lot of
-	/// chains.
-	pub data: AccountData,
-}
 
 /// Stores the `spec_version` and `spec_name` of when the last runtime upgrade
 /// happened.
@@ -1616,31 +1622,6 @@ where
 	}
 }
 
-/// Reference status; can be either referenced or unreferenced.
-#[derive(Debug)]
-pub enum RefStatus {
-	Referenced,
-	Unreferenced,
-}
-
-/// Some resultant status relevant to incrementing a provider/self-sufficient reference.
-#[derive(Eq, PartialEq, Debug)]
-pub enum IncRefStatus {
-	/// Account was created.
-	Created,
-	/// Account already existed.
-	Existed,
-}
-
-/// Some resultant status relevant to decrementing a provider/self-sufficient reference.
-#[derive(Eq, PartialEq, Debug)]
-pub enum DecRefStatus {
-	/// Account was destroyed.
-	Reaped,
-	/// Account still exists.
-	Exists,
-}
-
 /// Result of [`Pallet::can_set_code`].
 pub enum CanSetCodeResult<T: Config> {
 	/// Everything is fine.
@@ -1752,33 +1733,6 @@ impl<T: Config> Pallet<T> {
 	/// once per block.
 	pub fn note_inherents_applied() {
 		InherentsApplied::<T>::put(true);
-	}
-
-	/// Increment the reference counter on an account.
-	#[deprecated = "Use `inc_consumers` instead"]
-	#[allow(deprecated)]
-	pub fn inc_ref(who: &T::AccountId) {
-		let _ = Self::inc_consumers(who);
-	}
-
-	/// Decrement the reference counter on an account. This *MUST* only be done once for every time
-	/// you called `inc_consumers` on `who`.
-	#[deprecated = "Use `dec_consumers` instead"]
-	#[allow(deprecated)]
-	pub fn dec_ref(who: &T::AccountId) {
-		let _ = Self::dec_consumers(who);
-	}
-
-	/// The number of outstanding references for the account `who`.
-	#[deprecated = "Use `consumers` instead"]
-	pub fn refs(who: &T::AccountId) -> RefCount {
-		Self::consumers(who)
-	}
-
-	/// True if the account has no outstanding references.
-	#[deprecated = "Use `!is_provider_required` instead"]
-	pub fn allow_death(who: &T::AccountId) -> bool {
-		!Self::is_provider_required(who)
 	}
 
 	/// Deposits an event into this block's event record.
@@ -2424,46 +2378,6 @@ pub fn unique(entropy: impl Encode) -> [u8; 32] {
 	next
 }
 
-/// Event handler which registers a provider when created.
-pub struct Provider<T>(PhantomData<T>);
-#[allow(deprecated)]
-impl<T: Config> HandleLifetime<T::AccountId> for Provider<T> {
-	fn created(t: &T::AccountId) -> Result<(), DispatchError> {
-		Pallet::<T>::inc_providers(t);
-		Ok(())
-	}
-	fn killed(t: &T::AccountId) -> Result<(), DispatchError> {
-		Pallet::<T>::dec_providers(t).map(|_| ())
-	}
-}
-
-/// Event handler which registers a self-sufficient when created.
-pub struct SelfSufficient<T>(PhantomData<T>);
-#[allow(deprecated)]
-impl<T: Config> HandleLifetime<T::AccountId> for SelfSufficient<T> {
-	fn created(t: &T::AccountId) -> Result<(), DispatchError> {
-		Pallet::<T>::inc_sufficients(t);
-		Ok(())
-	}
-	fn killed(t: &T::AccountId) -> Result<(), DispatchError> {
-		Pallet::<T>::dec_sufficients(t);
-		Ok(())
-	}
-}
-
-/// Event handler which registers a consumer when created.
-pub struct Consumer<T>(PhantomData<T>);
-#[allow(deprecated)]
-impl<T: Config> HandleLifetime<T::AccountId> for Consumer<T> {
-	fn created(t: &T::AccountId) -> Result<(), DispatchError> {
-		Pallet::<T>::inc_consumers(t)
-	}
-	fn killed(t: &T::AccountId) -> Result<(), DispatchError> {
-		Pallet::<T>::dec_consumers(t);
-		Ok(())
-	}
-}
-
 impl<T: Config> BlockNumberProvider for Pallet<T> {
 	type BlockNumber = BlockNumberFor<T>;
 
@@ -2483,10 +2397,6 @@ impl<T: Config> BlockNumberProvider for Pallet<T> {
 ///
 /// Anything more complex will need more sophisticated logic.
 impl<T: Config> StoredMap<T::AccountId, T::AccountData> for Pallet<T> {
-	fn keeps_leftovers() -> bool {
-		T::OnAccountDataDropped::ENABLED
-	}
-
 	fn get(k: &T::AccountId) -> T::AccountData {
 		Account::<T>::get(k).data
 	}
