@@ -366,7 +366,7 @@ impl<T: crate::Config> Phase<T> {
 				Self::SignedValidation(non_zero_left.saturating_sub(One::one()))
 			},
 
-			// unsigned phase -- at this phase we will
+			// unsigned phase
 			Self::Unsigned(zero) if zero == BlockNumberFor::<T>::zero() => Self::are_we_done(),
 			Self::Unsigned(non_zero_left) => {
 				Self::Unsigned(non_zero_left.defensive_saturating_sub(One::one()))
