@@ -671,13 +671,13 @@ fn block_import_works() {
 	block_import_works_inner(
 		new_test_ext_v0(1),
 		array_bytes::hex_n_into_unchecked(
-			"6f1503e492f3337fba0d158e177ac7b7eba557c6f14ee686ea146f34b9974204",
+			"26847c14346055452dbdd346aecf3b17d768c8aae5a87560d453ef1846c089ed",
 		),
 	);
 	block_import_works_inner(
 		new_test_ext(1),
 		array_bytes::hex_n_into_unchecked(
-			"2834659027d07e6aa3d78de10ce4efa031567b7ce973d652ce8ee2ad2c8f67cd",
+			"20b2790baa235d3add4795ab91fcd3a23960550a5b047e5b96f20dd9a53eed1c",
 		),
 	);
 }

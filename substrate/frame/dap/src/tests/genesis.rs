@@ -27,7 +27,7 @@ fn genesis_creates_buffer_account() {
 		set_default_budget_allocation();
 
 		let buffer = DapPallet::buffer_account();
-		// Buffer account should exist after genesis (created via inc_providers)
+		// Buffer account should exist after genesis
 		assert!(System::account_exists(&buffer));
 	});
 }

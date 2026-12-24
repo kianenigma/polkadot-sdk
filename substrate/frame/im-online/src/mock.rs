@@ -106,7 +106,7 @@ pub fn new_test_ext() -> sp_io::TestExternalities {
 	// Set the default keys, otherwise session will discard the validator.
 	result.execute_with(|| {
 		for i in 1..=6 {
-			System::inc_providers(&i);
+			System::add_test_provider(&i);
 			assert_eq!(Session::set_keys(RuntimeOrigin::signed(i), (i - 1).into(), vec![]), Ok(()));
 		}
 	});

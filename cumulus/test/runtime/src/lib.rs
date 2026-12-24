@@ -566,13 +566,13 @@ pub mod migrations {
 					&account,
 				);
 
-				// Mirror `pallet_session::do_set_keys`: increment the account's consumer
-				// count so a future `purge_keys` decrements it correctly. Zombienet-injected
-				// aura keys without endowment are skipped — they have no consumer to track.
-				if frame_system::Pallet::<Runtime>::providers(&account) > 0 {
-					let inc_ok = frame_system::Pallet::<Runtime>::inc_consumers(&account).is_ok();
-					debug_assert!(inc_ok, "inc_consumers failed despite providers > 0");
-				}
+				// Mirror `pallet_session::do_set_keys`: reference the account so that a future
+				// `purge_keys` can remove it. Zombienet-injected aura keys without endowment are
+				// skipped — they have no account to reference.
+				let _ = frame_system::Pallet::<Runtime>::add_reference(
+					&account,
+					pallet_session::ReferenceReason::Keys,
+				);
 
 				validators.push(account.clone());
 				queued_keys.push((account, session_keys));
@@ -625,17 +625,16 @@ pub mod migrations {
 				2 * aura_count,
 				"KeyOwner count ≠ 2× aura Authorities (aura + audi)",
 			);
-			// Each provisioned validator account had its consumer count bumped by
-			// `inc_consumers`, mirroring `pallet_session::do_set_keys` semantics.
-			// Un-provisioned aura authorities (e.g. extra zombienet-generated collator keys
-			// that aren't in the endowed-accounts list) are skipped: `inc_consumers`
-			// returned `Err` for them at migration time, and they have no consumer to bump.
+			// Each provisioned validator account is referenced, mirroring
+			// `pallet_session::do_set_keys`. Un-provisioned aura authorities (e.g. extra
+			// zombienet-generated collator keys that aren't in the endowed-accounts list) are
+			// skipped.
 			for account in &validators {
 				if frame_system::Pallet::<Runtime>::providers(account) > 0 {
 					assert!(
 						frame_system::Pallet::<Runtime>::consumers(account) >= 1,
 						"provisioned validator {account:?} has 0 consumers; \
-						 inc_consumers didn't fire",
+						 the account is not referenced",
 					);
 				}
 			}
@@ -657,11 +656,11 @@ pub mod migrations {
 					.collect();
 				let bounded = frame_support::BoundedVec::<_, _>::try_from(aura_keys).expect("fits");
 				pallet_aura::Authorities::<Runtime>::put(bounded);
-				// Provision providers so the migration's `inc_consumers` call can succeed —
+				// Provision accounts so that the migration can reference them —
 				// production parachains rely on every authority account being funded.
 				for k in keys {
 					let account: AccountId = k.to_account_id();
-					frame_system::Pallet::<Runtime>::inc_providers(&account);
+					frame_system::Pallet::<Runtime>::add_test_provider(&account);
 				}
 			});
 			ext

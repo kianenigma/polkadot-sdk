@@ -324,7 +324,7 @@ mod runtime {
 	pub struct Runtime;
 
 	#[runtime::pallet_index(30)]
-	pub type System = frame_system + Pallet + Call + Event<T> + Origin<T> + ReferenceReason;
+	pub type System = frame_system + Pallet + Call + Event<T> + Origin<T>;
 
 	#[runtime::pallet_index(31)]
 	pub type Module1_1 = module1<Instance1>;

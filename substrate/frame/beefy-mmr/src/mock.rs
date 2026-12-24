@@ -201,7 +201,7 @@ pub fn new_test_ext_raw_authorities(authorities: Vec<(u64, BeefyId)>) -> TestExt
 
 	BasicExternalities::execute_with_storage(&mut t, || {
 		for (ref id, ..) in &session_keys {
-			frame_system::Pallet::<Test>::inc_providers(id);
+			frame_system::Pallet::<Test>::add_test_provider(id);
 		}
 	});
 
