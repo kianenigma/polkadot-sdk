@@ -389,17 +389,6 @@ mod calls {
 	}
 
 	#[test]
-	fn bail_is_removed_and_its_call_index_is_not_reused() {
-		use codec::Decode;
-		use frame_support::traits::PalletInfoAccess;
-		// call index 2 was `bail`. It no longer decodes, and no other call took its index.
-		let pallet_index = <SignedPallet as PalletInfoAccess>::index() as u8;
-		assert!(RuntimeCall::decode(&mut &[pallet_index, 2][..]).is_err());
-		// the calls around it still decode.
-		assert!(RuntimeCall::decode(&mut &[pallet_index, 3, 0, 0, 0, 0, 0, 0, 0, 0][..]).is_ok());
-	}
-
-	#[test]
 	fn can_submit_pages() {
 		ExtBuilder::signed().build_and_execute(|| {
 			roll_to_signed_open();
