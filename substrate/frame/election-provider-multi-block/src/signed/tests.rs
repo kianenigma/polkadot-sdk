@@ -2227,17 +2227,17 @@ mod reserved_slots {
 	}
 
 	#[test]
-	fn public_entries_are_limited_to_the_public_slots() {
+	fn vulnerable_entries_are_limited_to_the_vulnerable_slots() {
 		ExtBuilder::signed().max_signed_submissions(3).build_and_execute(|| {
-			// GIVEN 3 slots and one invulnerable that has not registered, so 2 public slots.
+			// GIVEN 3 slots and one invulnerable that has not registered, so 2 vulnerable slots.
 			roll_to_signed_open();
 			set_invulnerables(vec![99]);
 
-			// WHEN 2 public entries register
+			// WHEN 2 vulnerable entries register
 			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(91), score_from(100)));
 			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(92), score_from(110)));
 
-			// THEN a third, weaker public entry is refused although the queue has room.
+			// THEN a third, weaker vulnerable entry is refused although the queue has room.
 			assert_noop!(
 				SignedPallet::register(RuntimeOrigin::signed(93), score_from(90)),
 				Error::<T>::QueueFull
@@ -2256,16 +2256,16 @@ mod reserved_slots {
 	#[test]
 	fn invulnerable_never_ejects() {
 		ExtBuilder::signed().max_signed_submissions(3).build_and_execute(|| {
-			// GIVEN 2 invulnerables, so 1 public slot, which is taken.
+			// GIVEN 2 invulnerables, so 1 vulnerable slot, which is taken.
 			roll_to_signed_open();
 			set_invulnerables(vec![98, 99]);
 			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(91), score_from(100)));
 			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(98), score_from(50)));
 
-			// WHEN the other invulnerable registers a better claim than the public entry
+			// WHEN the other invulnerable registers a better claim than the vulnerable entry
 			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(99), score_from(200)));
 
-			// THEN the public entry stays.
+			// THEN the vulnerable entry stays.
 			assert_eq!(
 				leaderboard(),
 				vec![(98, score_from(50)), (91, score_from(100)), (99, score_from(200))]
@@ -2275,19 +2275,19 @@ mod reserved_slots {
 	}
 
 	#[test]
-	fn strictly_better_public_claim_ejects_only_the_weakest_public_entry() {
+	fn strictly_better_vulnerable_claim_ejects_only_the_weakest_vulnerable_entry() {
 		ExtBuilder::signed().max_signed_submissions(3).build_and_execute(|| {
-			// GIVEN the public slots are full, and the invulnerable holds the weakest claim.
+			// GIVEN the vulnerable slots are full, and the invulnerable holds the weakest claim.
 			roll_to_signed_open();
 			set_invulnerables(vec![99]);
 			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(99), score_from(10)));
 			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(91), score_from(100)));
 			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(92), score_from(110)));
 
-			// WHEN a strictly better public claim registers
+			// WHEN a strictly better vulnerable claim registers
 			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(93), score_from(101)));
 
-			// THEN the weakest public entry is ejected, not the invulnerable.
+			// THEN the weakest vulnerable entry is ejected, not the invulnerable.
 			assert_eq!(
 				leaderboard(),
 				vec![(99, score_from(10)), (93, score_from(101)), (92, score_from(110))]
@@ -2351,51 +2351,51 @@ mod reserved_slots {
 		})
 	}
 
-	/// Exhaustively register every sequence of up to 6 claims (scores 1 to 3, public or the one
+	/// Exhaustively register every sequence of up to 6 claims (scores 1 to 3, vulnerable or the one
 	/// invulnerable) into 4 slots, and check the queue rules after each call.
 	#[test]
 	fn exhaustive_registration_sequences_follow_the_queue_rules() {
 		const INVULNERABLE: AccountId = 99;
 		const DEPTH: usize = 6;
 
-		fn is_public(who: &AccountId) -> bool {
+		fn is_vulnerable(who: &AccountId) -> bool {
 			*who != INVULNERABLE
 		}
 
-		fn explore(depth: usize, next_public: AccountId, order: &mut Vec<AccountId>) -> u32 {
+		fn explore(depth: usize, next_vulnerable: AccountId, order: &mut Vec<AccountId>) -> u32 {
 			if depth == DEPTH {
 				return 0;
 			}
 			let mut calls = 0;
 			let inv_registered = order.contains(&INVULNERABLE);
 			for score in 1..=3u128 {
-				for who in [next_public, INVULNERABLE] {
+				for who in [next_vulnerable, INVULNERABLE] {
 					if who == INVULNERABLE && inv_registered {
 						continue;
 					}
 					calls += 1;
 					let before = leaderboard();
-					let public_before = before.iter().filter(|(x, _)| is_public(x)).count();
-					let weakest_public = before.iter().find(|(x, _)| is_public(x)).cloned();
+					let vulnerable_before = before.iter().filter(|(x, _)| is_vulnerable(x)).count();
+					let weakest_vulnerable = before.iter().find(|(x, _)| is_vulnerable(x)).cloned();
 					let claim = score_from(score);
 
 					frame_support::hypothetically!({
 						let result = SignedPallet::register(RuntimeOrigin::signed(who), claim);
 						let after = leaderboard();
-						let public_slots = SignedPallet::public_slots() as usize;
+						let vulnerable_slots = SignedPallet::vulnerable_slots() as usize;
 
-						if !is_public(&who) {
+						if !is_vulnerable(&who) {
 							// an invulnerable always registers, and never ejects.
 							assert!(result.is_ok());
 							assert_eq!(after.len(), before.len() + 1);
-						} else if public_before < public_slots {
+						} else if vulnerable_before < vulnerable_slots {
 							// room left: no ejection.
 							assert!(result.is_ok());
 							assert_eq!(after.len(), before.len() + 1);
 						} else {
-							let (weakest, weakest_score) = weakest_public.clone().unwrap();
+							let (weakest, weakest_score) = weakest_vulnerable.clone().unwrap();
 							if claim.strict_better(weakest_score) {
-								// ejects exactly the weakest public entry.
+								// ejects exactly the weakest vulnerable entry.
 								assert!(result.is_ok());
 								assert_eq!(after.len(), before.len());
 								assert!(!after.iter().any(|(x, _)| *x == weakest));
@@ -2408,9 +2408,12 @@ mod reserved_slots {
 							}
 						}
 
-						// public entries never exceed the public slots, and invulnerables are
-						// never ejected.
-						assert!(after.iter().filter(|(x, _)| is_public(x)).count() <= public_slots);
+						// vulnerable entries never exceed the vulnerable slots, and invulnerables
+						// are never ejected.
+						assert!(
+							after.iter().filter(|(x, _)| is_vulnerable(x)).count() <=
+								vulnerable_slots
+						);
 						if inv_registered {
 							assert!(after.iter().any(|(x, _)| *x == INVULNERABLE));
 						}
@@ -2426,7 +2429,11 @@ mod reserved_slots {
 									assert!(seq(a) > seq(b));
 								}
 							}
-							let next = if is_public(&who) { next_public + 1 } else { next_public };
+							let next = if is_vulnerable(&who) {
+								next_vulnerable + 1
+							} else {
+								next_vulnerable
+							};
 							calls += explore(depth + 1, next, order);
 							order.pop();
 						}

@@ -39,16 +39,16 @@
 //!
 //! The queue holds at most [`signed::Config::MaxSubmissions`] entries. Each account in
 //! [`signed::Invulnerables`] has a reserved slot, whether or not it registers, so other accounts
-//! (_public_ entries) may take at most `MaxSubmissions - Invulnerables.len()` slots (see
-//! [`signed::Pallet::public_slots`]).
+//! (_vulnerable_ entries) may take at most `MaxSubmissions - Invulnerables.len()` slots (see
+//! [`signed::Pallet::vulnerable_slots`]).
 //!
-//! During the queuing time, if all public slots are taken, and a new public claim is strictly
-//! better than the weakest public entry, that weakest entry is said to be **Ejected**. Ejected
-//! solutions get [`signed::Config::EjectGraceRatio`] of their deposit back. This is because we have
-//! to delete any submitted pages from them on the spot. They don't get any refund of whatever
-//! tx-fee they have paid. A claim equal to the weakest one never ejects it, and is placed below all
-//! existing equal claims, so the oldest of equal claims is verified first. Invulnerables never
-//! eject anyone, and are never ejected.
+//! During the queuing time, if all vulnerable slots are taken, and a new vulnerable claim is
+//! strictly better than the weakest vulnerable entry, that weakest entry is said to be **Ejected**.
+//! Ejected solutions get [`signed::Config::EjectGraceRatio`] of their deposit back. This is because
+//! we have to delete any submitted pages from them on the spot. They don't get any refund of
+//! whatever tx-fee they have paid. A claim equal to the weakest one never ejects it, and is placed
+//! below all existing equal claims, so the oldest of equal claims is verified first. Invulnerables
+//! never eject anyone, and are never ejected.
 //!
 //! Once the time to evaluate the signed phase comes (`Phase::SignedValidation`), the solutions are
 //! checked from best-to-worst claim, and they end up in either of the 3 buckets:
@@ -613,9 +613,10 @@ pub mod pallet {
 		/// Registration can only happen for the current round.
 		///
 		/// Registration fails if the account is already registered, or if `who` is not an
-		/// invulnerable, all public slots (see [`Pallet::public_slots`]) are taken, and the claim
-		/// is not strictly better than the weakest public entry. In the latter case the weakest
-		/// public entry is ejected. Invulnerables never eject anyone, and are never ejected.
+		/// invulnerable, all vulnerable slots (see [`Pallet::vulnerable_slots`]) are taken, and the
+		/// claim is not strictly better than the weakest vulnerable entry. In the latter case the
+		/// weakest vulnerable entry is ejected. Invulnerables never eject anyone, and are never
+		/// ejected.
 		///
 		/// A claim equal to existing claims is placed below all of them, so that among equal
 		/// claims the oldest is verified first.
@@ -640,15 +641,16 @@ pub mod pallet {
 
 			let claim = metadata.claimed_score;
 			let invulnerables = Invulnerables::<T>::get();
-			let is_public = |x: &T::AccountId| !invulnerables.contains(x);
+			let vulnerable = |x: &T::AccountId| !invulnerables.contains(x);
 			let mut maybe_ejected = None;
-			if is_public(who) {
-				let public_count = sorted_scores.iter().filter(|(x, _)| is_public(x)).count();
-				if public_count >= Pallet::<T>::public_slots() as usize {
-					// The weakest public entry is the first one, as the list is sorted ascending.
+			if vulnerable(who) {
+				let vulnerable_count = sorted_scores.iter().filter(|(x, _)| vulnerable(x)).count();
+				if vulnerable_count >= Pallet::<T>::vulnerable_slots() as usize {
+					// The weakest vulnerable entry is the first one, as the list is sorted
+					// ascending.
 					let weakest_idx = sorted_scores
 						.iter()
-						.position(|(x, _)| is_public(x))
+						.position(|(x, _)| vulnerable(x))
 						.ok_or(Error::<T>::QueueFull)?;
 					ensure!(
 						claim.strict_better(sorted_scores[weakest_idx].1),
@@ -1235,7 +1237,7 @@ impl<T: Config> Pallet<T> {
 	///
 	/// This is [`Config::MaxSubmissions`] minus the number of invulnerables, whether or not they
 	/// have registered, so that an invulnerable can always register.
-	pub fn public_slots() -> u32 {
+	pub fn vulnerable_slots() -> u32 {
 		T::MaxSubmissions::get()
 			.saturating_sub(Invulnerables::<T>::decode_len().unwrap_or(0) as u32)
 	}
