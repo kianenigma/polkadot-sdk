@@ -25,6 +25,7 @@ pub mod keyword {
 	syn::custom_keyword!(FreezeReason);
 	syn::custom_keyword!(HoldReason);
 	syn::custom_keyword!(LockId);
+	syn::custom_keyword!(ReferenceReason);
 	syn::custom_keyword!(SlashReason);
 	syn::custom_keyword!(Task);
 
@@ -32,6 +33,7 @@ pub mod keyword {
 		FreezeReason(FreezeReason),
 		HoldReason(HoldReason),
 		LockId(LockId),
+		ReferenceReason(ReferenceReason),
 		SlashReason(SlashReason),
 		Task(Task),
 	}
@@ -43,6 +45,7 @@ pub mod keyword {
 				FreezeReason(inner) => inner.to_tokens(tokens),
 				HoldReason(inner) => inner.to_tokens(tokens),
 				LockId(inner) => inner.to_tokens(tokens),
+				ReferenceReason(inner) => inner.to_tokens(tokens),
 				SlashReason(inner) => inner.to_tokens(tokens),
 				Task(inner) => inner.to_tokens(tokens),
 			}
@@ -58,6 +61,8 @@ pub mod keyword {
 				Ok(Self::HoldReason(input.parse()?))
 			} else if lookahead.peek(LockId) {
 				Ok(Self::LockId(input.parse()?))
+			} else if lookahead.peek(ReferenceReason) {
+				Ok(Self::ReferenceReason(input.parse()?))
 			} else if lookahead.peek(SlashReason) {
 				Ok(Self::SlashReason(input.parse()?))
 			} else if lookahead.peek(Task) {
@@ -79,6 +84,7 @@ pub mod keyword {
 					HoldReason(_) => "HoldReason",
 					Task(_) => "Task",
 					LockId(_) => "LockId",
+					ReferenceReason(_) => "ReferenceReason",
 					SlashReason(_) => "SlashReason",
 				}
 			)
@@ -180,11 +186,18 @@ impl CompositeDef {
 		let composite_keyword =
 			syn::parse2::<keyword::CompositeKeyword>(item.ident.to_token_stream())?;
 
+		// The number of reference reasons is used to enumerate them, so it must not include the
+		// hidden `__Ignore` variant.
+		let ignored_variants =
+			matches!(composite_keyword, keyword::CompositeKeyword::ReferenceReason(_)) &&
+				has_instance;
+		let variant_count = item.variants.len() as u32 - ignored_variants as u32;
+
 		Ok(CompositeDef {
 			composite_keyword,
 			attr_span,
 			generics: item.generics.clone(),
-			variant_count: item.variants.len() as u32,
+			variant_count,
 			ident: item.ident.clone(),
 		})
 	}

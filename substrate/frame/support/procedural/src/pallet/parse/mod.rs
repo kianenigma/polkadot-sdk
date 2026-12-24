@@ -198,6 +198,10 @@ impl Def {
 							(CompositeKeyword::HoldReason(_), CompositeKeyword::HoldReason(_)) |
 							(CompositeKeyword::LockId(_), CompositeKeyword::LockId(_)) |
 							(
+								CompositeKeyword::ReferenceReason(_),
+								CompositeKeyword::ReferenceReason(_),
+							) |
+							(
 								CompositeKeyword::SlashReason(_),
 								CompositeKeyword::SlashReason(_),
 							) => true,

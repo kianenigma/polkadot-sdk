@@ -90,7 +90,10 @@ pub use hooks::{
 	PostTransactions, PreInherents, UncheckedOnRuntimeUpgrade,
 };
 
+mod reference;
 pub mod schedule;
+pub use reference::{AccountReference, OnAccountDataDropped, ReferenceKind};
+
 mod storage;
 pub use storage::{
 	Consideration, ConstantStoragePrice, Disabled, Footprint, Incrementable, Instance,

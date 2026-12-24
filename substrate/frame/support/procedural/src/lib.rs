@@ -818,6 +818,7 @@ pub fn inject_runtime_type(_: TokenStream, tokens: TokenStream) -> TokenStream {
 		item.ident != "RuntimeOrigin" &&
 		item.ident != "RuntimeHoldReason" &&
 		item.ident != "RuntimeFreezeReason" &&
+		item.ident != "RuntimeReferenceReason" &&
 		item.ident != "RuntimeParameters" &&
 		item.ident != "PalletInfo"
 	{

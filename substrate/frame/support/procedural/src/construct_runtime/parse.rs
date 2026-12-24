@@ -41,6 +41,7 @@ mod keyword {
 	syn::custom_keyword!(HoldReason);
 	syn::custom_keyword!(Task);
 	syn::custom_keyword!(LockId);
+	syn::custom_keyword!(ReferenceReason);
 	syn::custom_keyword!(SlashReason);
 	syn::custom_keyword!(exclude_parts);
 	syn::custom_keyword!(use_parts);
@@ -328,6 +329,7 @@ pub enum PalletPartKeyword {
 	HoldReason(keyword::HoldReason),
 	Task(keyword::Task),
 	LockId(keyword::LockId),
+	ReferenceReason(keyword::ReferenceReason),
 	SlashReason(keyword::SlashReason),
 }
 
@@ -361,6 +363,8 @@ impl Parse for PalletPartKeyword {
 			Ok(Self::Task(input.parse()?))
 		} else if lookahead.peek(keyword::LockId) {
 			Ok(Self::LockId(input.parse()?))
+		} else if lookahead.peek(keyword::ReferenceReason) {
+			Ok(Self::ReferenceReason(input.parse()?))
 		} else if lookahead.peek(keyword::SlashReason) {
 			Ok(Self::SlashReason(input.parse()?))
 		} else {
@@ -386,6 +390,7 @@ impl PalletPartKeyword {
 			Self::HoldReason(_) => "HoldReason",
 			Self::Task(_) => "Task",
 			Self::LockId(_) => "LockId",
+			Self::ReferenceReason(_) => "ReferenceReason",
 			Self::SlashReason(_) => "SlashReason",
 		}
 	}
@@ -417,6 +422,7 @@ impl ToTokens for PalletPartKeyword {
 			Self::HoldReason(inner) => inner.to_tokens(tokens),
 			Self::Task(inner) => inner.to_tokens(tokens),
 			Self::LockId(inner) => inner.to_tokens(tokens),
+			Self::ReferenceReason(inner) => inner.to_tokens(tokens),
 			Self::SlashReason(inner) => inner.to_tokens(tokens),
 		}
 	}
