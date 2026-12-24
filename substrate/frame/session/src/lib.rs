@@ -130,9 +130,9 @@ use frame_support::{
 	dispatch::DispatchResult,
 	ensure,
 	traits::{
-		fungible::{hold::Mutate as HoldMutate, Inspect, Mutate},
-		Defensive, EstimateNextNewSession, EstimateNextSessionRotation, FindAuthor, Get,
-		OneSessionHandler, ValidatorRegistration, ValidatorSet,
+		fungible::{hold::Mutate as HoldMutate, Inspect, InspectHold, Mutate},
+		AccountReference, Defensive, EstimateNextNewSession, EstimateNextSessionRotation,
+		FindAuthor, Get, OneSessionHandler, ValidatorRegistration, ValidatorSet,
 	},
 	weights::Weight,
 	Parameter,
@@ -491,7 +491,7 @@ pub trait SessionInterface {
 #[frame_support::pallet]
 pub mod pallet {
 	use super::*;
-	use frame_support::pallet_prelude::*;
+	use frame_support::{pallet_prelude::*, traits::ReferenceKind};
 	use frame_system::pallet_prelude::*;
 
 	/// The in-code storage version.
@@ -503,7 +503,7 @@ pub mod pallet {
 	pub struct Pallet<T>(_);
 
 	#[pallet::config]
-	pub trait Config: frame_system::Config {
+	pub trait Config: frame_system::Config<RuntimeReferenceReason: From<ReferenceReason>> {
 		/// The overarching event type.
 		#[allow(deprecated)]
 		type RuntimeEvent: From<Event<Self>> + IsType<<Self as frame_system::Config>::RuntimeEvent>;
@@ -596,12 +596,17 @@ pub mod pallet {
 			{
 				Pallet::<T>::inner_set_keys(&val, keys)
 					.expect("genesis config must not contain duplicates; qed");
-				if frame_system::Pallet::<T>::inc_consumers_without_limit(&account).is_err() {
+				if frame_system::Pallet::<T>::add_reference(&account, ReferenceReason::Keys)
+					.is_err()
+				{
 					// This will leak a provider reference, however it only happens once (at
 					// genesis) so it's really not a big deal and we assume that the user wants to
 					// do this since it's the only way a non-endowed account can contain a session
 					// key.
+					#[allow(deprecated)]
 					frame_system::Pallet::<T>::inc_providers(&account);
+					frame_system::Pallet::<T>::add_reference(&account, ReferenceReason::Keys)
+						.expect("account has a provider; qed");
 				}
 			}
 
@@ -639,6 +644,22 @@ pub mod pallet {
 		// Funds are held when settings keys
 		#[codec(index = 0)]
 		Keys,
+	}
+
+	/// A reason for this pallet referencing an account.
+	#[pallet::composite_enum]
+	pub enum ReferenceReason {
+		/// The account registered session keys.
+		#[codec(index = 0)]
+		Keys,
+	}
+
+	impl AccountReference for ReferenceReason {
+		fn kind(&self) -> ReferenceKind {
+			match self {
+				Self::Keys => ReferenceKind::Blocking,
+			}
+		}
 	}
 
 	/// The current set of validators.
@@ -782,6 +803,37 @@ pub mod pallet {
 				.or_else(|| T::ValidatorId::try_from(account.clone()).ok())
 				.ok_or(Error::<T>::NoAssociatedValidatorId)?;
 			Self::do_purge_keys(&account, &who)
+		}
+
+		/// Replace the unnamed system reference, which was placed on `who` when it registered its
+		/// session keys, by [`ReferenceReason::Keys`].
+		///
+		/// Is free if there was something to replace. Can be called by any signed origin if `who`
+		/// has a deposit for its keys, and otherwise only by `who`.
+		#[pallet::call_index(2)]
+		// TODO: benchmark. `purge_keys` accesses a superset of this.
+		#[pallet::weight(T::WeightInfo::purge_keys())]
+		pub fn name_reference(
+			origin: OriginFor<T>,
+			who: T::AccountId,
+		) -> DispatchResultWithPostInfo {
+			let caller = ensure_signed(origin)?;
+			let validator = T::ValidatorIdOf::convert(who.clone())
+				.ok_or(Error::<T>::NoAssociatedValidatorId)?;
+			// Several accounts can map to the same validator, but only the one that registered the
+			// keys is referenced. A deposit tells which one it is. Without one, nobody else should
+			// be able to choose.
+			let is_registrant = caller == who ||
+				!T::Currency::balance_on_hold(&HoldReason::Keys.into(), &who).is_zero();
+			ensure!(
+				NextKeys::<T>::contains_key(&validator) &&
+					!ExternallySetKeys::<T>::contains_key(&who) &&
+					is_registrant,
+				Error::<T>::NoKeys
+			);
+			let named =
+				frame_system::Pallet::<T>::name_legacy_reference(&who, ReferenceReason::Keys);
+			Ok(if named { Pays::No } else { Pays::Yes }.into())
 		}
 	}
 
@@ -977,18 +1029,21 @@ impl<T: Config> Pallet<T> {
 		let who = T::ValidatorIdOf::convert(account.clone())
 			.ok_or(Error::<T>::NoAssociatedValidatorId)?;
 
-		// Only check consumer capacity when we will actually increment the consumer
-		// count: first-time local registration or external-to-local transition.
-		// Key rotation for an existing locally-managed validator does not need this.
-		let needs_new_consumer =
+		// Only check whether the account can be referenced when we will actually do so: first-time
+		// local registration or external-to-local transition. Key rotation for an existing
+		// locally-managed validator does not need this.
+		let needs_new_reference =
 			!NextKeys::<T>::contains_key(&who) || ExternallySetKeys::<T>::contains_key(account);
-		if needs_new_consumer {
-			ensure!(frame_system::Pallet::<T>::can_inc_consumer(account), Error::<T>::NoAccount);
+		if needs_new_reference {
+			ensure!(
+				frame_system::Pallet::<T>::can_add_reference(account, ReferenceReason::Keys.kind()),
+				Error::<T>::NoAccount
+			);
 		}
 
 		let old_keys = Self::inner_set_keys(&who, keys)?;
 
-		// Place deposit and increment consumer if this is a new local registration,
+		// Place deposit and reference the account if this is a new local registration,
 		// or if transitioning from external to local management.
 		// We also clear `ExternallySetKeys` if set.
 		let needs_local_setup =
@@ -999,8 +1054,7 @@ impl<T: Config> Pallet<T> {
 				T::Currency::hold(&HoldReason::Keys.into(), account, deposit)?;
 			}
 
-			let assertion = frame_system::Pallet::<T>::inc_consumers(account).is_ok();
-			debug_assert!(assertion, "can_inc_consumer() returned true; no change since; qed");
+			frame_system::Pallet::<T>::add_reference(account, ReferenceReason::Keys)?;
 		}
 
 		Ok(())
@@ -1061,8 +1115,8 @@ impl<T: Config> Pallet<T> {
 		);
 
 		if ExternallySetKeys::<T>::take(account).is_none() {
-			// Consumer was incremented locally via `do_set_keys`, so decrement it.
-			frame_system::Pallet::<T>::dec_consumers(account);
+			// The account was referenced locally via `do_set_keys`.
+			frame_system::Pallet::<T>::remove_reference_or_legacy(account, ReferenceReason::Keys)?;
 		}
 
 		Ok(())
@@ -1271,7 +1325,7 @@ impl<T: Config + historical::Config> SessionInterface for Pallet<T> {
 				account,
 				frame_support::traits::tokens::Precision::BestEffort,
 			);
-			frame_system::Pallet::<T>::dec_consumers(account);
+			frame_system::Pallet::<T>::remove_reference_or_legacy(account, ReferenceReason::Keys)?;
 		}
 		ExternallySetKeys::<T>::insert(account, ());
 		Ok(())

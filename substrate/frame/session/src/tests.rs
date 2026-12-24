@@ -17,6 +17,9 @@
 
 // Tests for the Session Pallet
 
+// The deprecated functions are still tested, and stand for pallets that use them.
+#![allow(deprecated)]
+
 use super::*;
 use crate::mock::{
 	authorities, before_session_end_called, create_set_keys_proof, force_new_session, new_test_ext,
@@ -630,6 +633,7 @@ fn existing_validators_without_hold_are_except() {
 #[cfg(feature = "historical")]
 mod externally_set_keys_tracking {
 	use super::*;
+	use frame_support::dispatch::Pays;
 
 	const ACCOUNT: u64 = 1000;
 
@@ -790,7 +794,7 @@ mod externally_set_keys_tracking {
 	}
 
 	#[test]
-	fn first_registration_fails_at_max_consumers() {
+	fn first_registration_works_at_max_consumers() {
 		new_test_ext().execute_with(|| {
 			// Given: a fresh account with no session keys and exhausted consumer slots.
 			const FRESH_ACCOUNT: u64 = 2000;
@@ -802,7 +806,41 @@ mod externally_set_keys_tracking {
 				frame_system::Pallet::<Test>::inc_consumers(&FRESH_ACCOUNT).unwrap();
 			}
 
-			// When/Then: first-time registration is rejected.
+			Balances::mint_into(&FRESH_ACCOUNT, KeyDeposit::get() * 2).unwrap();
+			// When/Then: first-time registration works, since it does not count towards the limit.
+			let keys = UintAuthorityId(FRESH_ACCOUNT).into();
+			let proof = create_set_keys_proof(FRESH_ACCOUNT, &UintAuthorityId(FRESH_ACCOUNT));
+			assert_ok!(Session::set_keys(RuntimeOrigin::signed(FRESH_ACCOUNT), keys, proof));
+			assert!(System::has_reference(&FRESH_ACCOUNT, ReferenceReason::Keys));
+		});
+	}
+
+	#[test]
+	fn external_to_local_transition_works_at_max_consumers() {
+		new_test_ext().execute_with(|| {
+			// Given: an account with externally-set keys and exhausted consumer slots.
+			setup_account();
+			set_remote(ACCOUNT);
+			while frame_system::Pallet::<Test>::can_inc_consumer(&ACCOUNT) {
+				frame_system::Pallet::<Test>::inc_consumers(&ACCOUNT).unwrap();
+			}
+
+			// When/Then: transitioning from external to local works, since the new reference does
+			// not count towards the limit.
+			let keys = UintAuthorityId(ACCOUNT + 1).into();
+			let proof = create_set_keys_proof(ACCOUNT, &UintAuthorityId(ACCOUNT + 1));
+			assert_ok!(Session::set_keys(RuntimeOrigin::signed(ACCOUNT), keys, proof));
+			assert!(System::has_reference(&ACCOUNT, ReferenceReason::Keys));
+		});
+	}
+
+	#[test]
+	fn registration_requires_a_provider() {
+		new_test_ext().execute_with(|| {
+			const FRESH_ACCOUNT: u64 = 2000;
+			ValidatorAccounts::mutate(|m| {
+				m.insert(FRESH_ACCOUNT, FRESH_ACCOUNT);
+			});
 			let keys = UintAuthorityId(FRESH_ACCOUNT).into();
 			let proof = create_set_keys_proof(FRESH_ACCOUNT, &UintAuthorityId(FRESH_ACCOUNT));
 			assert_noop!(
@@ -812,23 +850,81 @@ mod externally_set_keys_tracking {
 		});
 	}
 
-	#[test]
-	fn external_to_local_transition_fails_at_max_consumers() {
-		new_test_ext().execute_with(|| {
-			// Given: an account with externally-set keys and exhausted consumer slots.
-			setup_account();
-			set_remote(ACCOUNT);
-			while frame_system::Pallet::<Test>::can_inc_consumer(&ACCOUNT) {
-				frame_system::Pallet::<Test>::inc_consumers(&ACCOUNT).unwrap();
-			}
+	/// Registers keys the way it was done before references had names.
+	fn setup_legacy_registration() {
+		setup_account();
+		set_local(ACCOUNT);
+		assert_ok!(System::remove_reference(&ACCOUNT, ReferenceReason::Keys));
+		{
+			assert_ok!(System::inc_consumers(&ACCOUNT));
+		}
+	}
 
-			// When/Then: transitioning from external to local is rejected because it
-			// needs a new consumer reference.
-			let keys = UintAuthorityId(ACCOUNT + 1).into();
-			let proof = create_set_keys_proof(ACCOUNT, &UintAuthorityId(ACCOUNT + 1));
+	#[test]
+	fn purge_removes_unnamed_reference() {
+		new_test_ext().execute_with(|| {
+			setup_legacy_registration();
+			let before = System::references(&ACCOUNT);
+
+			assert_ok!(Session::purge_keys(RuntimeOrigin::signed(ACCOUNT)));
+			let after = System::references(&ACCOUNT);
+			assert_eq!(after.legacy_consumers, before.legacy_consumers - 1);
+		});
+	}
+
+	#[test]
+	fn name_reference_without_deposit_needs_the_account() {
+		new_test_ext().execute_with(|| {
+			// Given: a registration from before there was a deposit.
+			setup_legacy_registration();
+			let _ = Balances::release_all(
+				&HoldReason::Keys.into(),
+				&ACCOUNT,
+				frame_support::traits::tokens::Precision::Exact,
+			);
 			assert_noop!(
-				Session::set_keys(RuntimeOrigin::signed(ACCOUNT), keys, proof),
-				Error::<Test>::NoAccount,
+				Session::name_reference(RuntimeOrigin::signed(1), ACCOUNT),
+				Error::<Test>::NoKeys
+			);
+			assert_ok!(Session::name_reference(RuntimeOrigin::signed(ACCOUNT), ACCOUNT));
+		});
+	}
+
+	#[test]
+	fn name_reference_works() {
+		new_test_ext().execute_with(|| {
+			// Given: keys with an unnamed reference.
+			setup_legacy_registration();
+			let consumers_before = System::consumers(&ACCOUNT);
+
+			// When: anyone names it.
+			let info = Session::name_reference(RuntimeOrigin::signed(1), ACCOUNT).unwrap();
+
+			// Then: the reference is replaced and the number of references stays the same.
+			assert_eq!(info.pays_fee, Pays::No);
+			assert!(System::has_reference(&ACCOUNT, ReferenceReason::Keys));
+			assert_eq!(System::consumers(&ACCOUNT), consumers_before);
+
+			// When: it is done again. Then: nothing changes.
+			let references = System::references(&ACCOUNT);
+			let info = Session::name_reference(RuntimeOrigin::signed(1), ACCOUNT).unwrap();
+			assert_eq!(info.pays_fee, Pays::Yes);
+			assert_eq!(System::references(&ACCOUNT), references);
+		});
+	}
+
+	#[test]
+	fn name_reference_requires_local_keys() {
+		new_test_ext().execute_with(|| {
+			setup_account();
+			assert_noop!(
+				Session::name_reference(RuntimeOrigin::signed(1), ACCOUNT),
+				Error::<Test>::NoKeys
+			);
+			set_remote(ACCOUNT);
+			assert_noop!(
+				Session::name_reference(RuntimeOrigin::signed(1), ACCOUNT),
+				Error::<Test>::NoKeys
 			);
 		});
 	}
