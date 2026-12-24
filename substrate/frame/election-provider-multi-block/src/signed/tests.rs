@@ -2063,6 +2063,25 @@ mod signed_rerun {
 	}
 
 	#[test]
+	fn false_claim_cannot_block_an_equal_valid_claim() {
+		ExtBuilder::full().build_and_execute(|| {
+			// GIVEN a false claim of exactly the score of the valid solution, registered first
+			roll_to_signed_open();
+			let solution = mine_full_solution().unwrap();
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(91), solution.score));
+
+			// WHEN the valid solution registers with the same claim
+			load_signed_for_verification(99, solution.clone());
+			roll_past_signed_validation();
+
+			// THEN the false claim is verified first and slashed, and the valid one still wins.
+			assert!(signed_events().contains(&SignedEvent::Slashed(0, 91, 5)));
+			assert!(signed_events().contains(&SignedEvent::Rewarded(0, 99, 7)));
+			assert_eq!(VerifierPallet::queued_score(), Some(solution.score));
+		})
+	}
+
+	#[test]
 	fn no_rerun_if_nothing_was_slashed() {
 		ExtBuilder::full()
 			.is_signed_done(IsSignedDoneModes::Rerun)

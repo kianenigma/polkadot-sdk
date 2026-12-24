@@ -610,10 +610,10 @@ pub mod pallet {
 
 		/// Try and register a new solution.
 		///
-		/// Registration can only happen for the current round.
-		///
-		/// A claim equal to existing claims is placed below all of them, so that among equal
-		/// claims the oldest is verified first.
+		/// Registration can only happen for the current round, and an account registers at most
+		/// once per round. Different accounts may claim the same score: first come, first served.
+		/// A claim equal to existing claims is placed below all of them, so that the oldest is
+		/// verified first, and it never ejects any of them.
 		///
 		/// An invulnerable always fits in its reserved slot, and never ejects anyone. See
 		/// [`Self::insert_vulnerable`] for everyone else.
@@ -633,6 +633,7 @@ pub mod pallet {
 			metadata: SubmissionMetadata<T>,
 		) -> Result<bool, DispatchError> {
 			let mut sorted_scores = SortedScores::<T>::get(round);
+			// one entry per account; this does not look at the claimed score.
 			ensure!(!sorted_scores.iter().any(|(x, _)| x == who), Error::<T>::Duplicate);
 			debug_assert!(!SubmissionMetadataStorage::<T>::contains_key(round, who));
 
