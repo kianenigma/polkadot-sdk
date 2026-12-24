@@ -353,7 +353,7 @@ impl<T: crate::Config> Phase<T> {
 			{
 				if !T::IsSignedDone::get() {
 					// run the signed phase again, on the same snapshot.
-					crate::GetSigned::<T>::get()
+					Self::Signed(T::SignedPhase::get().saturating_sub(One::one()))
 				} else if let Some(unsigned_duration) =
 					T::UnsignedPhase::get().checked_sub(&One::one())
 				{
