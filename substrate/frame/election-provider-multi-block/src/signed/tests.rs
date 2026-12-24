@@ -1957,14 +1957,13 @@ mod signed_rerun {
 		assert_ok!(SignedPallet::register(RuntimeOrigin::signed(who), score));
 	}
 
-	/// Roll until the phase after the next `SignedValidation`.
+	/// Roll from the signed phase to the phase after its `SignedValidation`.
 	fn roll_past_signed_validation() {
-		while !matches!(MultiBlock::current_phase(), Phase::SignedValidation(_)) {
-			roll_next();
-		}
-		while matches!(MultiBlock::current_phase(), Phase::SignedValidation(_)) {
-			roll_next();
-		}
+		let Phase::Signed(left) = MultiBlock::current_phase() else {
+			panic!("expected the signed phase, got {:?}", MultiBlock::current_phase())
+		};
+		roll_to(System::block_number() + left + 1 + SignedValidationPhase::get() + 1);
+		assert!(!matches!(MultiBlock::current_phase(), Phase::SignedValidation(_)));
 	}
 
 	fn assert_signed_starts_clean() {
@@ -2166,10 +2165,9 @@ mod signed_rerun {
 
 				// WHEN the unsigned phase ends with nothing queued
 				roll_to_last_unsigned();
-				roll_next();
 
 				// THEN `AreWeDone` sends us back to signed, as before, in the same round.
-				assert_eq!(MultiBlock::current_phase(), Phase::Signed(SignedPhase::get() - 1));
+				roll_next_and_phase(Phase::Signed(SignedPhase::get() - 1));
 				assert_eq!(MultiBlock::round(), 0);
 			})
 	}
@@ -2347,27 +2345,31 @@ mod reserved_slots {
 
 	#[test]
 	fn equal_claim_is_inserted_below_all_existing_equal_claims() {
-		ExtBuilder::signed().max_signed_submissions(5).build_and_execute(|| {
-			roll_to_signed_open();
-			// GIVEN three entries with the same claim, and one above and below them.
-			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(91), score_from(50)));
-			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(92), score_from(150)));
-			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(93), score_from(100)));
-			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(94), score_from(100)));
-			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(95), score_from(100)));
+		ExtBuilder::signed()
+			.max_signed_submissions(5)
+			.signed_validation_phase(18)
+			.build_and_execute(|| {
+				roll_to_signed_open();
+				// GIVEN three entries with the same claim, and one above and below them.
+				assert_ok!(SignedPallet::register(RuntimeOrigin::signed(91), score_from(50)));
+				assert_ok!(SignedPallet::register(RuntimeOrigin::signed(92), score_from(150)));
+				assert_ok!(SignedPallet::register(RuntimeOrigin::signed(93), score_from(100)));
+				assert_ok!(SignedPallet::register(RuntimeOrigin::signed(94), score_from(100)));
+				assert_ok!(SignedPallet::register(RuntimeOrigin::signed(95), score_from(100)));
 
-			// THEN the equal claims are ordered oldest first, i.e. the oldest is verified first.
-			assert_eq!(
-				leaderboard(),
-				vec![
-					(91, score_from(50)),
-					(95, score_from(100)),
-					(94, score_from(100)),
-					(93, score_from(100)),
-					(92, score_from(150)),
-				]
-			);
-		})
+				// THEN the equal claims are ordered oldest first, i.e. the oldest is verified
+				// first.
+				assert_eq!(
+					leaderboard(),
+					vec![
+						(91, score_from(50)),
+						(95, score_from(100)),
+						(94, score_from(100)),
+						(93, score_from(100)),
+						(92, score_from(150)),
+					]
+				);
+			})
 	}
 
 	/// Exhaustively register every sequence of up to 6 claims (scores 1 to 3, vulnerable or the one
@@ -2462,12 +2464,15 @@ mod reserved_slots {
 			calls
 		}
 
-		ExtBuilder::signed().max_signed_submissions(4).build_and_execute(|| {
-			roll_to_signed_open();
-			set_invulnerables(vec![INVULNERABLE]);
-			let calls = explore(0, 91, &mut vec![]);
-			assert!(calls > 4_000, "explored only {calls} calls");
-		})
+		ExtBuilder::signed()
+			.max_signed_submissions(4)
+			.signed_validation_phase(15)
+			.build_and_execute(|| {
+				roll_to_signed_open();
+				set_invulnerables(vec![INVULNERABLE]);
+				let calls = explore(0, 91, &mut vec![]);
+				assert!(calls > 4_000, "explored only {calls} calls");
+			})
 	}
 
 	#[test]
