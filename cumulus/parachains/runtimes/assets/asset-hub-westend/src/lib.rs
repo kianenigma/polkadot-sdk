@@ -214,6 +214,12 @@ parameter_types! {
 		.avg_block_initialization(AVERAGE_ON_INITIALIZE_RATIO)
 		.build_or_panic();
 	pub const SS58Prefix: u8 = 42;
+	/// Stored in every account, so a slot must keep its meaning forever.
+	pub const ReferenceSlots: &'static [(u8, RuntimeReferenceReason)] = &[
+		(0, RuntimeReferenceReason::Balances(pallet_balances::ReferenceReason::ExistentialDeposit)),
+		(1, RuntimeReferenceReason::Balances(pallet_balances::ReferenceReason::Encumbered)),
+		(2, RuntimeReferenceReason::Session(pallet_session::ReferenceReason::Keys)),
+	];
 }
 
 // Configure FRAME pallets to include in runtime.
@@ -238,6 +244,8 @@ impl frame_system::Config for Runtime {
 	type SingleBlockMigrations = Migrations;
 	type OnNewAccount = pallet_revive::AutoMapper<Runtime>;
 	type OnKilledAccount = pallet_revive::AutoMapper<Runtime>;
+	type OnAccountDataDropped = Balances;
+	type ReferenceSlots = frame_system::FixedReferenceSlots<ReferenceSlots>;
 }
 
 impl cumulus_pallet_weight_reclaim::Config for Runtime {
