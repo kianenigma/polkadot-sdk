@@ -1957,7 +1957,7 @@ mod signed_rerun {
 		assert_ok!(SignedPallet::register(RuntimeOrigin::signed(who), score));
 	}
 
-	/// Roll from the current pass until the phase after `SignedValidation`.
+	/// Roll until the phase after the next `SignedValidation`.
 	fn roll_past_signed_validation() {
 		while !matches!(MultiBlock::current_phase(), Phase::SignedValidation(_)) {
 			roll_next();
@@ -1967,7 +1967,7 @@ mod signed_rerun {
 		}
 	}
 
-	fn assert_pass_starts_clean() {
+	fn assert_signed_starts_clean() {
 		let round = MultiBlock::round();
 		assert_eq!(MultiBlock::current_phase(), Phase::Signed(SignedPhase::get() - 1));
 		assert!(Submissions::<Runtime>::leaderboard(round).is_empty());
@@ -1980,11 +1980,11 @@ mod signed_rerun {
 	}
 
 	#[test]
-	fn signed_always_done_proceeds_to_unsigned_after_a_slashed_pass() {
+	fn signed_always_done_proceeds_to_unsigned_after_a_slash() {
 		ExtBuilder::full()
 			.is_signed_done(IsSignedDoneModes::Always)
 			.build_and_execute(|| {
-				// GIVEN a pass in which a false claim is slashed, and nothing is queued
+				// GIVEN a signed phase in which a false claim is slashed, and nothing is queued
 				roll_to_signed_open();
 				register_false_claim(99);
 
@@ -1998,19 +1998,19 @@ mod signed_rerun {
 	}
 
 	#[test]
-	fn reruns_signed_after_a_slashed_pass_with_nothing_queued() {
+	fn reruns_signed_after_a_slash_with_nothing_queued() {
 		ExtBuilder::full()
 			.is_signed_done(IsSignedDoneModes::Rerun)
 			.build_and_execute(|| {
-				// GIVEN a pass in which a false claim is slashed, and nothing is queued
+				// GIVEN a signed phase in which a false claim is slashed, and nothing is queued
 				roll_to_signed_open();
 				register_false_claim(99);
 
 				// WHEN the validation ends
 				roll_past_signed_validation();
 
-				// THEN a new, clean, signed pass of full length starts, in the same round.
-				assert_pass_starts_clean();
+				// THEN a clean signed phase of full length starts again, in the same round.
+				assert_signed_starts_clean();
 				assert_eq!(MultiBlock::round(), 0);
 				assert!(signed_events().contains(&SignedEvent::Slashed(0, 99, 5)));
 				assert!(multi_block_events().contains(&crate::Event::PhaseTransitioned {
@@ -2025,17 +2025,17 @@ mod signed_rerun {
 		ExtBuilder::full()
 			.is_signed_done(IsSignedDoneModes::Rerun)
 			.build_and_execute(|| {
-				// GIVEN two passes in a row with only a false claim
+				// GIVEN two signed phases in a row with only a false claim
 				roll_to_signed_open();
 				register_false_claim(91);
 				roll_past_signed_validation();
-				assert_pass_starts_clean();
+				assert_signed_starts_clean();
 
 				register_false_claim(92);
 				roll_past_signed_validation();
-				assert_pass_starts_clean();
+				assert_signed_starts_clean();
 
-				// WHEN the third pass has a false claim and a valid solution
+				// WHEN the third signed phase has a false claim and a valid solution
 				register_false_claim(93);
 				let solution = mine_full_solution().unwrap();
 				load_signed_for_verification(99, solution.clone());
@@ -2067,7 +2067,7 @@ mod signed_rerun {
 		ExtBuilder::full()
 			.is_signed_done(IsSignedDoneModes::Rerun)
 			.build_and_execute(|| {
-				// GIVEN a pass with no submissions
+				// GIVEN a signed phase with no submissions
 				roll_to_signed_open();
 
 				// WHEN the validation ends
@@ -2079,17 +2079,17 @@ mod signed_rerun {
 	}
 
 	#[test]
-	fn slashes_of_an_earlier_pass_do_not_count() {
+	fn slashes_before_signed_restarted_do_not_count() {
 		ExtBuilder::full()
 			.is_signed_done(IsSignedDoneModes::Rerun)
 			.build_and_execute(|| {
-				// GIVEN a slashed pass, which reruns signed
+				// GIVEN a slash, after which signed starts again
 				roll_to_signed_open();
 				register_false_claim(99);
 				roll_past_signed_validation();
-				assert_pass_starts_clean();
+				assert_signed_starts_clean();
 
-				// WHEN no one registers in the new pass
+				// WHEN no one registers in the new signed phase
 				roll_past_signed_validation();
 
 				// THEN we move on to unsigned.
@@ -2102,7 +2102,7 @@ mod signed_rerun {
 		ExtBuilder::full()
 			.is_signed_done(IsSignedDoneModes::Rerun)
 			.build_and_execute(|| {
-				// GIVEN a pass with a false claim above a valid solution
+				// GIVEN a false claim above a valid solution
 				roll_to_signed_open();
 				register_false_claim(91);
 				load_signed_for_verification(99, mine_full_solution().unwrap());
@@ -2122,7 +2122,7 @@ mod signed_rerun {
 		ExtBuilder::signed()
 			.is_signed_done(IsSignedDoneModes::Rerun)
 			.build_and_execute(|| {
-				// GIVEN no unsigned phase, and a slashed pass
+				// GIVEN no unsigned phase, and a slash
 				roll_to_signed_open();
 				register_false_claim(99);
 
@@ -2130,7 +2130,7 @@ mod signed_rerun {
 				roll_past_signed_validation();
 
 				// THEN signed reruns, rather than asking `AreWeDone`.
-				assert_pass_starts_clean();
+				assert_signed_starts_clean();
 			})
 	}
 
@@ -2140,7 +2140,7 @@ mod signed_rerun {
 			.is_signed_done(IsSignedDoneModes::Rerun)
 			.are_we_done(AreWeDoneModes::BackToSigned)
 			.build_and_execute(|| {
-				// GIVEN a pass with no submissions, so no rerun
+				// GIVEN a signed phase with no submissions, so no rerun
 				roll_to_signed_open();
 				roll_past_signed_validation();
 				assert_eq!(MultiBlock::current_phase(), Phase::Unsigned(UnsignedPhase::get() - 1));

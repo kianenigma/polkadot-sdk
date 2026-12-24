@@ -440,14 +440,12 @@ pub trait SignedInterface {
 	/// Returns `true` if there is a candidate solution to be verified.
 	fn has_leader(round: u32) -> bool;
 
-	/// Returns `true` if a submission was rejected, and so slashed, in the current signed pass.
-	///
-	/// A pass is one [`Phase::Signed`] and the [`Phase::SignedValidation`] that follows it.
-	fn slashed_in_pass() -> bool;
+	/// Returns `true` if a submission was rejected, and so slashed, since [`Phase::Signed`] last
+	/// started.
+	fn slashed_in_signed_phase() -> bool;
 
-	/// Called when a signed pass begins, i.e. when [`Phase::Signed`] is entered from another
-	/// phase.
-	fn on_new_pass();
+	/// Called when [`Phase::Signed`] starts, i.e. is entered from another phase.
+	fn on_signed_phase_start();
 }
 
 #[cfg(test)]

@@ -31,7 +31,7 @@
 //! verified, price out everyone who registers after them. With a flat deposit, each false claim
 //! that is verified is slashed in full, and together with the reserved invulnerable slots and the
 //! verification of the whole queue, filling the queue with false claims costs one deposit per
-//! false claim, per signed pass.
+//! false claim, each time the queue is verified.
 //!
 //! A registered submission stays in the queue until it is ejected, wins, is slashed, or is refunded
 //! after the round without being verified. Its pages can be overwritten while the signed phase is
@@ -167,12 +167,12 @@ impl<T: Config> crate::types::SignedInterface for Pallet<T> {
 		Submissions::<T>::has_leader(round)
 	}
 
-	fn slashed_in_pass() -> bool {
-		SlashedInPass::<T>::get()
+	fn slashed_in_signed_phase() -> bool {
+		SlashedInSignedPhase::<T>::get()
 	}
 
-	fn on_new_pass() {
-		SlashedInPass::<T>::kill();
+	fn on_signed_phase_start() {
+		SlashedInSignedPhase::<T>::kill();
 	}
 }
 
@@ -463,13 +463,10 @@ pub mod pallet {
 	pub type UnpaidRewards<T: Config> =
 		StorageValue<_, BoundedVec<UnpaidReward<T>, ConstU32<MAX_UNPAID_REWARDS>>, ValueQuery>;
 
-	/// Whether a submission was rejected, and so slashed, in the current signed pass.
-	///
-	/// A pass is one [`crate::types::Phase::Signed`] and the
-	/// [`crate::types::Phase::SignedValidation`] that follows it. Reset when a pass begins. Read by
-	/// [`crate::RerunSignedIfSlashedAndNotQueuedOf`].
+	/// Whether a submission was rejected, and so slashed, since [`crate::types::Phase::Signed`]
+	/// last started. Reset when it starts. Read by [`crate::RerunSignedIfSlashedAndNotQueuedOf`].
 	#[pallet::storage]
-	pub type SlashedInPass<T: Config> = StorageValue<_, bool, ValueQuery>;
+	pub type SlashedInSignedPhase<T: Config> = StorageValue<_, bool, ValueQuery>;
 
 	/// Wrapper type for signed submissions.
 	///
@@ -1332,7 +1329,7 @@ impl<T: Config> Pallet<T> {
 		if let Some((loser, metadata)) =
 			Submissions::<T>::take_leader_with_data(current_round).defensive()
 		{
-			SlashedInPass::<T>::put(true);
+			SlashedInSignedPhase::<T>::put(true);
 
 			// Slash the deposit.
 			// Note that an invulnerable is not expelled from the list despite the slashing.
