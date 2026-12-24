@@ -15,134 +15,74 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Tests for consumer limit behavior in balance locks.
+//! Tests that evictable references, of which anyone can place many on an account, do not get in the
+//! way of anything that this pallet does.
 
 use super::*;
-use frame_support::traits::{
-	fungible::{InspectFreeze, MutateFreeze, MutateHold},
-	Currency, Get, LockIdentifier, LockableCurrency, ReservableCurrency, WithdrawReasons,
+use crate::{AccountData, ReferenceReason};
+use frame_support::{
+	assert_noop, assert_ok,
+	traits::{
+		fungible::{InspectFreeze, MutateFreeze, MutateHold},
+		Currency, Get, ReservableCurrency, WithdrawReasons,
+	},
 };
+use sp_runtime::DispatchError;
 
 const ID_1: LockIdentifier = *b"1       ";
 
-#[test]
-fn lock_behavior_when_consumer_limit_fully_exhausted() {
-	ExtBuilder::default()
-		.existential_deposit(1)
-		.monied(true)
-		.build()
-		.execute_with(|| {
-			// Account 1 starts with 100 balance
-			Balances::make_free_balance_be(&1, 100);
-			assert_eq!(System::providers(&1), 1);
-			assert_eq!(System::consumers(&1), 0);
+/// Account 1 has a balance of 100, and as many references by others as possible.
+fn with_many_references(f: impl Fn() -> AccountData<u64>) {
+	ExtBuilder::default().monied(true).build_and_execute_with(|| {
+		Balances::make_free_balance_be(&1, 100);
+		let max: u32 = <Test as frame_system::Config>::MaxConsumers::get();
+		for _ in 0..max * 2 {
+			assert_ok!(System::add_test_consumer(&1));
+		}
+		assert!(!System::has_reference(&1, ReferenceReason::<()>::Encumbered));
 
-			// Fill up all consumer refs.
-			// Note: asset-pallets prevents all the consumers to be filled and leaves one untouched.
-			// But other operations in the runtime, notably `uniques::set_accept_ownership` might
-			// overrule it.
-			let max_consumers: u32 = <Test as frame_system::Config>::MaxConsumers::get();
-			for _ in 0..max_consumers {
-				assert_ok!(System::inc_consumers(&1));
-			}
-			assert_eq!(System::consumers(&1), max_consumers);
-
-			// We cannot manually increment consumers beyond the limit
-			assert_noop!(System::inc_consumers(&1), DispatchError::TooManyConsumers);
-
-			// Although without limits it would work
-			frame_support::hypothetically!({
-				assert_ok!(System::inc_consumers_without_limit(&1));
-			});
-
-			// Now try to set a lock - this still works because it uses a named reference.
-			Balances::set_lock(ID_1, &1, 20, WithdrawReasons::all());
-			assert_eq!(Balances::locks(&1).len(), 1);
-			assert_eq!(Balances::locks(&1)[0].amount, 20);
-
-			// frozen amount is also updated
-			assert_eq!(get_test_account_data(1).frozen, 20);
-
-			// now this account has 1 more consumer reference for the lock
-			assert_eq!(System::consumers(&1), max_consumers + 1);
-
-			// And this account cannot transfer any funds out.
-			assert_noop!(
-				Balances::transfer_allow_death(frame_system::RawOrigin::Signed(1).into(), 2, 90),
-				DispatchError::Token(TokenError::Frozen)
-			);
-		});
+		let account = f();
+		assert!(account.reserved + account.frozen > 0);
+		assert!(System::has_reference(&1, ReferenceReason::<()>::Encumbered));
+		assert_eq!(System::consumers(&1), max * 2 + 1);
+	});
 }
 
 #[test]
-fn freeze_behavior_when_consumer_limit_fully_exhausted() {
-	ExtBuilder::default()
-		.existential_deposit(1)
-		.monied(true)
-		.build()
-		.execute_with(|| {
-			// Account 1 starts with 100 balance
-			Balances::make_free_balance_be(&1, 100);
-
-			// Fill up all consumer refs.
-			let max_consumers: u32 = <Test as frame_system::Config>::MaxConsumers::get();
-			for _ in 0..max_consumers {
-				assert_ok!(System::inc_consumers(&1));
-			}
-			assert_eq!(System::consumers(&1), max_consumers);
-
-			// A freeze uses a named reference, which does not count towards the limit.
-			assert_ok!(Balances::set_freeze(&TestId::Foo, &1, 20));
-			assert_eq!(Balances::balance_frozen(&TestId::Foo, &1), 20);
-			assert_eq!(get_test_account_data(1).frozen, 20);
-			assert_eq!(System::consumers(&1), max_consumers + 1);
-		});
+fn lock_works_with_many_references() {
+	with_many_references(|| {
+		Balances::set_lock(ID_1, &1, 20, WithdrawReasons::all());
+		assert_eq!(Balances::locks(&1)[0].amount, 20);
+		assert_eq!(get_test_account_data(1).frozen, 20);
+		assert_noop!(
+			Balances::transfer_allow_death(frame_system::RawOrigin::Signed(1).into(), 2, 90),
+			DispatchError::Token(TokenError::Frozen)
+		);
+		get_test_account_data(1)
+	});
 }
 
 #[test]
-fn hold_behavior_when_consumer_limit_fully_exhausted() {
-	ExtBuilder::default()
-		.existential_deposit(1)
-		.monied(true)
-		.build()
-		.execute_with(|| {
-			// Account 1 starts with 100 balance
-			Balances::make_free_balance_be(&1, 100);
-
-			// Fill up all consumer refs.
-			let max_consumers: u32 = <Test as frame_system::Config>::MaxConsumers::get();
-			for _ in 0..max_consumers {
-				assert_ok!(System::inc_consumers(&1));
-			}
-			assert_eq!(System::consumers(&1), max_consumers);
-
-			// Hold is similar to freeze.
-			assert_ok!(Balances::hold(&TestId::Foo, &1, 50));
-			assert_eq!(get_test_account_data(1).reserved, 50);
-			assert_eq!(System::consumers(&1), max_consumers + 1);
-		});
+fn freeze_works_with_many_references() {
+	with_many_references(|| {
+		assert_ok!(Balances::set_freeze(&TestId::Foo, &1, 20));
+		assert_eq!(Balances::balance_frozen(&TestId::Foo, &1), 20);
+		get_test_account_data(1)
+	});
 }
 
 #[test]
-fn reserve_behavior_when_consumer_limit_fully_exhausted() {
-	ExtBuilder::default()
-		.existential_deposit(1)
-		.monied(true)
-		.build()
-		.execute_with(|| {
-			// Account 1 starts with 100 balance
-			Balances::make_free_balance_be(&1, 100);
+fn hold_works_with_many_references() {
+	with_many_references(|| {
+		assert_ok!(Balances::hold(&TestId::Foo, &1, 50));
+		get_test_account_data(1)
+	});
+}
 
-			// Fill up all 16 consumer refs.
-			let max_consumers: u32 = <Test as frame_system::Config>::MaxConsumers::get();
-			for _ in 0..max_consumers {
-				assert_ok!(System::inc_consumers(&1));
-			}
-			assert_eq!(System::consumers(&1), max_consumers);
-
-			// Reserve is similar to freeze.
-			assert_ok!(Balances::reserve(&1, 20));
-			assert_eq!(get_test_account_data(1).reserved, 20);
-			assert_eq!(System::consumers(&1), max_consumers + 1);
-		});
+#[test]
+fn reserve_works_with_many_references() {
+	with_many_references(|| {
+		assert_ok!(Balances::reserve(&1, 20));
+		get_test_account_data(1)
+	});
 }

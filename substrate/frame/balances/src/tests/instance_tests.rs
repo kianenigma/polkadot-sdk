@@ -20,10 +20,10 @@
 use crate as pallet_balances;
 use crate::ReferenceReason;
 use frame_support::{
-	assert_ok, derive_impl,
+	derive_impl,
 	instances::Instance1,
 	parameter_types,
-	traits::{Currency, ExistenceRequirement::AllowDeath, StorageMapShim},
+	traits::{Currency, StorageMapShim},
 };
 use sp_runtime::BuildStorage;
 
@@ -45,7 +45,6 @@ parameter_types! {
 impl frame_system::Config for Test {
 	type Block = Block;
 	type AccountData = pallet_balances::AccountData<u64>;
-	type OnAccountDataDropped = Native;
 }
 
 #[derive_impl(pallet_balances::config_preludes::TestDefaultConfig)]
@@ -81,25 +80,5 @@ fn instances_have_their_own_references() {
 		assert!(!System::has_reference(&1, ReferenceReason::<()>::ExistentialDeposit));
 		assert!(System::has_reference(&1, ReferenceReason::<Instance1>::ExistentialDeposit));
 		assert_eq!(Other::free_balance(1), 100);
-	});
-}
-
-#[test]
-fn leftovers_are_dropped_when_the_other_instance_leaves() {
-	new_test_ext().execute_with(|| {
-		let _ = Native::deposit_creating(&1, 100);
-		let _ = Native::deposit_creating(&2, 100);
-		let _ = Other::deposit_creating(&1, 100);
-
-		// The other balance is a reason for the account to exist.
-		assert_ok!(<Native as Currency<_>>::transfer(&1, &2, 95, AllowDeath));
-		assert_eq!(Native::free_balance(1), 5);
-		assert_eq!(Native::total_issuance(), 200);
-
-		// Without it, what is left of the native one is dropped.
-		assert_ok!(<Other as Currency<_>>::transfer(&1, &2, 100, AllowDeath));
-		assert!(!System::account_exists(&1));
-		assert_eq!(Native::total_issuance(), 195);
-		assert_eq!(Other::total_issuance(), 100);
 	});
 }

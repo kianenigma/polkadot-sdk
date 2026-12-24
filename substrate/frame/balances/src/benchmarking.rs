@@ -283,7 +283,7 @@ mod benchmarks {
 					frozen: Zero::zero(),
 					flags: ExtraFlags::old_logic(),
 				};
-				frame_system::Pallet::<T>::inc_providers(&user);
+				frame_system::Pallet::<T>::add_test_provider(&user);
 				assert!(T::AccountStore::try_mutate_exists(&user, |a| -> DispatchResult {
 					*a = Some(account);
 					Ok(())

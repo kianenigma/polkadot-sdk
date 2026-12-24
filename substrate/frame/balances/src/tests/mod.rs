@@ -17,8 +17,6 @@
 
 //! Tests.
 
-// The deprecated functions are still tested, and stand for pallets that use them.
-#![allow(deprecated)]
 #![cfg(test)]
 
 use crate::{
@@ -32,8 +30,8 @@ use frame_support::{
 	parameter_types,
 	traits::{
 		fungible, ConstU32, ConstU8, Imbalance as ImbalanceT, LockIdentifier, LockableCurrency,
-		OnAccountDataDropped, OnUnbalanced, StorageMapShim, StoredMap, VariantCount,
-		WhitelistedStorageKeys, WithdrawReasons,
+		OnUnbalanced, StorageMapShim, StoredMap, VariantCount, WhitelistedStorageKeys,
+		WithdrawReasons,
 	},
 	weights::{IdentityFee, Weight},
 };
@@ -89,11 +87,40 @@ impl VariantCount for TestId {
 pub(crate) type AccountId = <Test as frame_system::Config>::AccountId;
 pub(crate) type Balance = <Test as Config>::Balance;
 
+/// A pallet that owns an account.
+#[frame_support::pallet]
+pub mod pots {
+	use frame_support::{
+		pallet_prelude::*,
+		traits::{AccountReference, ReferenceKind},
+	};
+
+	#[pallet::pallet]
+	pub struct Pallet<T>(_);
+
+	#[pallet::config]
+	pub trait Config: frame_system::Config {}
+
+	#[pallet::composite_enum]
+	pub enum ReferenceReason {
+		Pot,
+	}
+
+	impl AccountReference for ReferenceReason {
+		fn kind(&self) -> ReferenceKind {
+			ReferenceKind::SystemOwned { accept_evictable: false }
+		}
+	}
+}
+
+impl pots::Config for Test {}
+
 frame_support::construct_runtime!(
 	pub enum Test {
 		System: frame_system,
 		Balances: pallet_balances,
 		TransactionPayment: pallet_transaction_payment,
+		Pots: pots,
 	}
 );
 
@@ -109,7 +136,7 @@ parameter_types! {
 impl frame_system::Config for Test {
 	type Block = Block;
 	type AccountData = super::AccountData<u64>;
-	type OnAccountDataDropped = LeftoverHandler;
+	type ReferenceNaming = (Balances,);
 }
 
 #[derive_impl(pallet_transaction_payment::config_preludes::TestDefaultConfig)]
@@ -287,33 +314,14 @@ impl OnUnbalanced<CreditOf<Test, ()>> for DustTrap {
 
 parameter_types! {
 	pub static UseSystem: bool = false;
-	/// Whether an account that has another reason to exist can keep less than the ED.
-	pub static KeepLeftovers: bool = false;
 	pub static AutoTryState: bool = true;
 }
 
 type BalancesAccountStore = StorageMapShim<super::Account<Test>, u64, super::AccountData<u64>>;
 type SystemAccountStore = frame_system::Pallet<Test>;
 
-/// Only used together with [`KeepLeftovers`].
-pub struct LeftoverHandler;
-impl OnAccountDataDropped<u64, super::AccountData<u64>> for LeftoverHandler {
-	const ENABLED: bool = true;
-
-	fn on_account_data_dropped(who: &u64, data: super::AccountData<u64>) {
-		if KeepLeftovers::get() {
-			<Balances as OnAccountDataDropped<_, _>>::on_account_data_dropped(who, data)
-		}
-	}
-}
-
 pub struct TestAccountStore;
 impl StoredMap<u64, super::AccountData<u64>> for TestAccountStore {
-	fn keeps_leftovers() -> bool {
-		UseSystem::get() &&
-			KeepLeftovers::get() &&
-			<SystemAccountStore as StoredMap<u64, super::AccountData<u64>>>::keeps_leftovers()
-	}
 	fn get(k: &u64) -> super::AccountData<u64> {
 		if UseSystem::get() {
 			<SystemAccountStore as StoredMap<_, _>>::get(k)
@@ -454,9 +462,7 @@ pub(crate) fn get_test_account_data(who: AccountId) -> AccountData<Balance> {
 
 /// Same as `get_test_account_data`, but returns a `frame_system::AccountInfo` with the data filled
 /// in.
-pub(crate) fn get_test_account(
-	who: AccountId,
-) -> frame_system::AccountInfo<u32, AccountData<Balance>> {
+pub(crate) fn get_test_account(who: AccountId) -> frame_system::AccountInfoOf<Test> {
 	let mut system_account = frame_system::Account::<Test>::get(&who);
 	let account_data = get_test_account_data(who);
 	system_account.data = account_data;

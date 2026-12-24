@@ -170,11 +170,12 @@ use frame_support::{
 			Preservation::{Expendable, Preserve, Protect},
 			WithdrawConsequence,
 		},
-		Currency, Get, NamedReservableCurrency, OnUnbalanced, ReservableCurrency, StoredMap,
+		Currency, Defensive, Get, NamedReservableCurrency, OnUnbalanced, ReservableCurrency,
+		StoredMap,
 	},
 	BoundedSlice, WeakBoundedVec,
 };
-use frame_system as system;
+use frame_system::{self as system, NameReferences, Naming};
 pub use impl_currency::{NegativeImbalance, PositiveImbalance};
 use scale_info::TypeInfo;
 use sp_core::{sr25519::Pair as SrPair, Pair};
@@ -211,7 +212,7 @@ pub mod pallet {
 			VariantCountOf,
 		},
 	};
-	use frame_system::{pallet_prelude::*, AccountStatus, DataOwner, Enforcement};
+	use frame_system::pallet_prelude::*;
 
 	pub type CreditOf<T, I> = Credit<<T as frame_system::Config>::AccountId, Pallet<T, I>>;
 
@@ -578,7 +579,9 @@ pub mod pallet {
 		fn kind(&self) -> ReferenceKind {
 			match self {
 				Self::ExistentialDeposit => ReferenceKind::Provider,
-				_ => ReferenceKind::Blocking,
+				Self::Encumbered => ReferenceKind::Blocking,
+				// Hidden variant of enums with an instance, which is never created.
+				Self::__Ignore(_) => ReferenceKind::Blocking,
 			}
 		}
 	}
@@ -855,7 +858,7 @@ pub mod pallet {
 			let new_free = if wipeout { Zero::zero() } else { new_free };
 
 			// First we try to modify the account's balance to the forced balance.
-			let old_free = Self::mutate_account_handling_dust(&who, false, |account| {
+			let old_free = Self::mutate_account_handling_dust(&who, |account| {
 				let old_free = account.free;
 				account.free = new_free;
 				old_free
@@ -985,7 +988,7 @@ pub mod pallet {
 			}
 		}
 
-		fn ed() -> T::Balance {
+		pub(crate) fn ed() -> T::Balance {
 			T::ExistentialDeposit::get()
 		}
 		/// Ensure the account `who` is using the new logic.
@@ -993,14 +996,11 @@ pub mod pallet {
 		/// Returns `true` if the account did get upgraded, `false` if it didn't need upgrading.
 		pub fn ensure_upgraded(who: &T::AccountId) -> bool {
 			let mut a = T::AccountStore::get(who);
-			if a.flags.has_named_references() {
+			if a.flags.is_new_logic() {
 				return false;
 			}
-			let was_new_logic = a.flags.is_new_logic();
 			a.flags.set_new_logic();
-			a.flags.set_named_references();
-
-			if !was_new_logic && !a.reserved.is_zero() && a.frozen.is_zero() {
+			if !a.reserved.is_zero() && a.frozen.is_zero() {
 				if system::Pallet::<T>::providers(who) == 0 {
 					// Gah!! We have no provider refs :(
 					// This shouldn't practically happen, but we need a failsafe anyway: let's give
@@ -1011,21 +1011,16 @@ pub mod pallet {
 						who
 					);
 					a.free = a.free.max(Self::ed());
+					let _ = system::Pallet::<T>::add_reference(
+						who,
+						ReferenceReason::<I>::ExistentialDeposit,
+					)
+					.defensive();
 				}
-				// The old logic did not count a consumer for reserves, so there is no legacy
-				// reference to replace.
-				system::Pallet::<T>::force_add_reference(who, ReferenceReason::<I>::Encumbered);
-			} else if a.is_encumbered() {
-				system::Pallet::<T>::name_legacy_reference(who, ReferenceReason::<I>::Encumbered);
+				let _ = system::Pallet::<T>::add_reference(who, ReferenceReason::<I>::Encumbered)
+					.defensive();
 			}
-			if a.free >= Self::ed() {
-				system::Pallet::<T>::name_legacy_reference(
-					who,
-					ReferenceReason::<I>::ExistentialDeposit,
-				);
-			}
-
-			// Should never fail - we're only setting flags.
+			// Should never fail - we're only setting a bit.
 			let _ = T::AccountStore::try_mutate_exists(who, |account| -> DispatchResult {
 				*account = Some(a);
 				Ok(())
@@ -1034,54 +1029,25 @@ pub mod pallet {
 			return true;
 		}
 
-		/// The references that `who` has other than those of this pallet.
-		fn foreign_references(
-			who: &T::AccountId,
-			account: &AccountData<T::Balance>,
-		) -> frame_system::AccountReferences {
-			let references = system::Pallet::<T>::references(who);
-			let ours = [ReferenceReason::<I>::ExistentialDeposit, ReferenceReason::Encumbered];
-			let mut foreign = system::Pallet::<T>::without_references(references, ours);
-			if !account.flags.has_named_references() {
-				// Not upgraded yet, so ours are still among the legacy references.
-				if account.free >= Self::ed() {
-					foreign.legacy_providers.saturating_dec();
-				}
-				if account.is_encumbered() {
-					foreign.legacy_consumers.saturating_dec();
-				}
-			}
-			foreign
-		}
-
-		/// Whether the account `who` may keep a free balance below the existential deposit.
+		/// Whether the free balance of `who` may be below the existential deposit, without being
+		/// dropped as dust.
 		///
-		/// This is the case if the account continues to exist for another reason.
-		pub(crate) fn can_keep_leftovers(
-			who: &T::AccountId,
-			account: &AccountData<T::Balance>,
-		) -> bool {
-			T::AccountStore::keeps_leftovers() && Self::foreign_references(who, account).any()
+		/// - An account that is owned by a pallet does not need the existential deposit.
+		/// - If the existential deposit was raised above the balance of an account, then the
+		///   balance still provides for the account, until some of it is taken.
+		pub(crate) fn can_be_below_ed(who: &T::AccountId) -> bool {
+			Self::balance_is_providing(who) || system::Pallet::<T>::is_system_owned(who)
 		}
 
-		/// Whether the free balance of `who` may be increased to an amount below the existential
-		/// deposit.
-		pub(crate) fn can_be_below_ed(
-			who: &T::AccountId,
-			account: &AccountData<T::Balance>,
-		) -> bool {
-			// The ED might have been raised above a balance that still provides for the account.
-			(account.flags.has_named_references() && Self::is_provider(who, account)) ||
-				Self::can_keep_leftovers(who, account)
+		/// Whether `who` exists because of its free balance.
+		pub(crate) fn balance_is_providing(who: &T::AccountId) -> bool {
+			system::Pallet::<T>::has_reference(who, ReferenceReason::<I>::ExistentialDeposit)
 		}
 
-		/// Whether the free balance of `who` is what provides for the account.
-		pub(crate) fn is_provider(who: &T::AccountId, account: &AccountData<T::Balance>) -> bool {
-			if account.flags.has_named_references() {
-				system::Pallet::<T>::has_reference(who, ReferenceReason::<I>::ExistentialDeposit)
-			} else {
-				!account.free.is_zero()
-			}
+		/// Whether `who` needs its free balance to exist, since something relies on the account,
+		/// and nothing else provides for it.
+		pub(crate) fn balance_is_required(who: &T::AccountId) -> bool {
+			system::Pallet::<T>::is_provider_required(who, ReferenceReason::<I>::ExistentialDeposit)
 		}
 
 		/// Get the free balance of an account.
@@ -1126,10 +1092,9 @@ pub mod pallet {
 		/// the caller will do this.
 		pub(crate) fn mutate_account_handling_dust<R>(
 			who: &T::AccountId,
-			force_consumer_bump: bool,
 			f: impl FnOnce(&mut AccountData<T::Balance>) -> R,
 		) -> Result<R, DispatchError> {
-			let (r, maybe_dust) = Self::mutate_account(who, force_consumer_bump, f)?;
+			let (r, maybe_dust) = Self::mutate_account(who, f)?;
 			if let Some(dust) = maybe_dust {
 				<Self as fungible::Unbalanced<_>>::handle_raw_dust(dust);
 			}
@@ -1149,10 +1114,9 @@ pub mod pallet {
 		/// the caller will do this.
 		pub(crate) fn try_mutate_account_handling_dust<R, E: From<DispatchError>>(
 			who: &T::AccountId,
-			force_consumer_bump: bool,
 			f: impl FnOnce(&mut AccountData<T::Balance>, bool) -> Result<R, E>,
 		) -> Result<R, E> {
-			let (r, maybe_dust) = Self::try_mutate_account(who, force_consumer_bump, f)?;
+			let (r, maybe_dust) = Self::try_mutate_account(who, f)?;
 			if let Some(dust) = maybe_dust {
 				<Self as fungible::Unbalanced<_>>::handle_raw_dust(dust);
 			}
@@ -1171,18 +1135,11 @@ pub mod pallet {
 		///
 		/// NOTE: LOW-LEVEL: This will not attempt to maintain total issuance. It is expected that
 		/// the caller will do this.
-		///
-		/// NOTE: LOW-LEVEL: `force_consumer_bump` is mainly there to accomodate for locks, which
-		/// have no ability in their API to return an error, and therefore better force increment
-		/// the consumer, or else the system will be inconsistent. See `consumer_limits_tests`.
 		pub(crate) fn mutate_account<R>(
 			who: &T::AccountId,
-			force_consumer_bump: bool,
 			f: impl FnOnce(&mut AccountData<T::Balance>) -> R,
 		) -> Result<(R, Option<T::Balance>), DispatchError> {
-			Self::try_mutate_account(who, force_consumer_bump, |a, _| -> Result<R, DispatchError> {
-				Ok(f(a))
-			})
+			Self::try_mutate_account(who, |a, _| -> Result<R, DispatchError> { Ok(f(a)) })
 		}
 
 		/// Mutate an account to some new value, or delete it entirely with `None`. Will enforce
@@ -1200,7 +1157,6 @@ pub mod pallet {
 		/// the caller will do this.
 		pub(crate) fn try_mutate_account<R, E: From<DispatchError>>(
 			who: &T::AccountId,
-			force_consumer_bump: bool,
 			f: impl FnOnce(&mut AccountData<T::Balance>, bool) -> Result<R, E>,
 		) -> Result<(R, Option<T::Balance>), E> {
 			Self::ensure_upgraded(who);
@@ -1212,63 +1168,35 @@ pub mod pallet {
 
 				let result = f(&mut account, is_new)?;
 
-				// If the ED was raised above the balance, then the balance still provides for the
-				// account until some of it is taken.
 				let provides = account.free >= Self::ed() ||
 					(!account.free.is_zero() &&
-						account.free >= old_free &&
-						system::Pallet::<T>::has_reference(
-							who,
-							ReferenceReason::<I>::ExistentialDeposit,
-						));
+						(system::Pallet::<T>::is_system_owned(who) ||
+							(account.free >= old_free &&
+								Self::balance_is_providing(who))));
 				let encumbered = account.is_encumbered();
-				// Only an account that already exists can be encumbered without a provider.
-				let enforcement =
-					if force_consumer_bump && frame_system::Pallet::<T>::is_referenced(who) {
-						Enforcement::Force
-					} else {
-						Enforcement::Enforce
-					};
-				// This can delete the account. If its data is our balance, then we deal with it
-				// below.
-				let data_owner = if T::AccountStore::keeps_leftovers() {
-					DataOwner::Caller
-				} else {
-					DataOwner::Handler
-				};
-				let status = frame_system::Pallet::<T>::set_references(
+				// This is all that this pallet has to say about the existence of the account. If
+				// the account may not change this way, then nothing is written.
+				frame_system::Pallet::<T>::set_references(
 					who,
 					[
 						(ReferenceReason::<I>::ExistentialDeposit, provides),
 						(ReferenceReason::<I>::Encumbered, encumbered),
 					],
-					enforcement,
-					data_owner,
 				)?;
 
 				let maybe_endowed = if is_new { Some(account.free) } else { None };
 
-				// Handle any steps needed after mutating an account.
+				// Keep the balance exactly if this pallet references the account. So whenever an
+				// account is deleted, there is no balance in it.
 				//
-				// This includes DustRemoval unbalancing, in the case that the `new` account's total
-				// balance is non-zero but below ED.
-				//
-				// Updates `maybe_account` to `Some` iff the balance stays.
-				// Evaluates `maybe_dust`, which is `Some` containing the dust to be dropped, iff
-				// some dust should be dropped.
-				//
-				// We never drop anything if there are either reserves or freezes. If the store
-				// takes care of leftovers, then we only drop the balance of a deleted account.
-				let is_alive = matches!(status, AccountStatus::Created | AccountStatus::Exists);
-				let keep =
-					provides || encumbered || (is_alive && T::AccountStore::keeps_leftovers());
-				let maybe_dust = if keep {
-					*maybe_account = Some(account);
-					None
-				} else if account.free.is_zero() {
-					None
-				} else {
-					Some(account.free)
+				// Otherwise it is dust, which the caller has to handle.
+				let maybe_dust = match provides || encumbered {
+					true => {
+						*maybe_account = Some(account);
+						None
+					},
+					false if account.free.is_zero() => None,
+					false => Some(account.free),
 				};
 				Ok((maybe_endowed, maybe_dust, result))
 			});
@@ -1303,9 +1231,8 @@ pub mod pallet {
 			let freezes = Freezes::<T, I>::get(who);
 			let mut prev_frozen = Zero::zero();
 			let mut after_frozen = Zero::zero();
-			// The consumer limit might be full, therefore we pass `true` into `mutate_account` to
-			// make sure this cannot fail.
-			let res = Self::mutate_account(who, true, |b| {
+			// This can only fail if the account does not exist.
+			let res = Self::mutate_account(who, |b| {
 				prev_frozen = b.frozen;
 				b.frozen = Zero::zero();
 				for l in locks.iter() {
@@ -1353,7 +1280,7 @@ pub mod pallet {
 		) -> DispatchResult {
 			let mut prev_frozen = Zero::zero();
 			let mut after_frozen = Zero::zero();
-			let (_, maybe_dust) = Self::mutate_account(who, false, |b| {
+			let (_, maybe_dust) = Self::mutate_account(who, |b| {
 				prev_frozen = b.frozen;
 				b.frozen = Zero::zero();
 				for l in Locks::<T, I>::get(who).iter() {
@@ -1426,10 +1353,9 @@ pub mod pallet {
 
 			let ((_, maybe_dust_1), maybe_dust_2) = Self::try_mutate_account(
 				beneficiary,
-				false,
 				|to_account, is_new| -> Result<((), Option<T::Balance>), DispatchError> {
 					ensure!(!is_new, Error::<T, I>::DeadAccount);
-					Self::try_mutate_account(slashed, false, |from_account, _| -> DispatchResult {
+					Self::try_mutate_account(slashed, |from_account, _| -> DispatchResult {
 						match status {
 							Status::Free => {
 								to_account.free = to_account
@@ -1494,7 +1420,7 @@ pub mod pallet {
 					.expect(&format!("Failed to decode public key from pair: {:?}", pair.public()));
 
 				// Set the balance for the generated account.
-				Self::mutate_account_handling_dust(&who, false, |account| {
+				Self::mutate_account_handling_dust(&who, |account| {
 					account.free = balance;
 				})
 				.expect(&format!("Failed to add account to keystore: {:?}", who));
@@ -1510,7 +1436,7 @@ pub mod pallet {
 			Self::hold_and_freeze_count()?;
 			Self::account_frozen_greater_than_locks()?;
 			Self::account_frozen_greater_than_freezes()?;
-			Self::encumbered_accounts_are_referenced()?;
+			Self::balances_are_referenced()?;
 			Ok(())
 		}
 
@@ -1538,16 +1464,22 @@ pub mod pallet {
 			Ok(())
 		}
 
-		fn encumbered_accounts_are_referenced() -> Result<(), sp_runtime::TryRuntimeError> {
+		/// Every balance is a reason to reference the account. This means that an account is never
+		/// deleted while there is a balance in it.
+		fn balances_are_referenced() -> Result<(), sp_runtime::TryRuntimeError> {
 			frame_system::Account::<T>::iter_keys().try_for_each(|who| {
 				let account = T::AccountStore::get(&who);
-				let referenced = frame_system::Pallet::<T>::has_reference(
+				let encumbered = frame_system::Pallet::<T>::has_reference(
 					&who,
 					ReferenceReason::<I>::Encumbered,
 				);
 				ensure!(
-					!account.flags.has_named_references() || referenced == account.is_encumbered(),
-					"`Encumbered` reference does not match the balance"
+					encumbered == account.is_encumbered(),
+					"`Encumbered` does not match the balance"
+				);
+				ensure!(
+					encumbered || account.free.is_zero() || Self::balance_is_providing(&who),
+					"balance without a reference"
 				);
 				Ok(())
 			})
@@ -1589,6 +1521,27 @@ pub mod pallet {
 					Ok(())
 				}
 			})
+		}
+	}
+}
+
+/// Old accounts have one unnamed provider for the existential deposit, and one unnamed consumer for
+/// an encumbered balance.
+impl<T: Config<I>, I: 'static> NameReferences<T> for Pallet<T, I> {
+	type Hints = ();
+
+	fn name_references(who: &T::AccountId, _: &(), naming: &mut Naming<T>) {
+		let account = Self::account(who);
+		if account.free >= Self::ed() && !account.free.is_zero() {
+			naming.name(ReferenceReason::<I>::ExistentialDeposit);
+		}
+		if account.is_encumbered() {
+			// Accounts that are not upgraded, see `ensure_upgraded`, only counted frozen balance.
+			if account.flags.is_new_logic() || !account.frozen.is_zero() {
+				naming.name(ReferenceReason::<I>::Encumbered);
+			} else {
+				naming.name_uncounted(ReferenceReason::<I>::Encumbered);
+			}
 		}
 	}
 }
