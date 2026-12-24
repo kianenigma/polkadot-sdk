@@ -40,16 +40,12 @@ pub mod traits {
 			fn register_eject() -> Weight;
 			fn submit_page() -> Weight;
 			fn unset_page() -> Weight;
-			fn bail() -> Weight;
 			fn clear_old_round_data(p: u32) -> Weight;
 			fn claim_unpaid_reward() -> Weight;
 		}
 
 		#[cfg(feature = "std")]
 		impl WeightInfo for () {
-			fn bail() -> Weight {
-				Default::default()
-			}
 			fn clear_old_round_data(_p: u32) -> Weight {
 				Default::default()
 			}

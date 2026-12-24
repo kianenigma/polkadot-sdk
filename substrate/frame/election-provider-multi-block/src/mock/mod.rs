@@ -151,7 +151,8 @@ parameter_types! {
 	pub static Pages: PageIndex = 3;
 	pub static UnsignedPhase: BlockNumber = 5;
 	pub static SignedPhase: BlockNumber = 5;
-	pub static SignedValidationPhase: BlockNumber = 6;
+	/// `Pages * (SignedMaxSubmissions + 1)`: the shortest window the signed pallet accepts.
+	pub static SignedValidationPhase: BlockNumber = 12;
 
 	pub static FallbackMode: FallbackModes = FallbackModes::Emergency;
 	pub static MinerTxPriority: u64 = 100;
@@ -347,6 +348,16 @@ pub struct ExtBuilder {}
 
 impl ExtBuilder {
 	pub fn full() -> Self {
+		Self {}
+	}
+
+	/// [`Self::full`], with one signed submission and a signed validation phase of 6 blocks.
+	///
+	/// For tests written against a fixed timeline. With up to 3 pages, the signed pallet accepts
+	/// this window for one submission.
+	pub fn full_single_submission() -> Self {
+		signed::SignedMaxSubmissions::set(1);
+		SignedValidationPhase::set(6);
 		Self {}
 	}
 

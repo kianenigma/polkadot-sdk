@@ -548,8 +548,9 @@ pub mod pallet {
 		type SignedPhase: Get<BlockNumberFor<Self>>;
 		/// Duration of the singed validation phase.
 		///
-		/// The duration of this should not be less than `T::Pages`, and there is no point in it
-		/// being more than `SignedPhase::MaxSubmission::get() * T::Pages`.
+		/// If the signed phase is used, this must be at least `Pages * (MaxSubmissions + 1)`, so
+		/// that every entry of a full queue can be verified, with one entry of slack. See
+		/// [`signed::Pallet::min_signed_validation_phase`].
 		#[pallet::constant]
 		type SignedValidationPhase: Get<BlockNumberFor<Self>>;
 
@@ -1387,10 +1388,13 @@ impl<T: Config> Pallet<T> {
 				if x.is_zero() && T::Signed::has_leader(Self::round()) {
 					let weight = T::WeightInfo::per_block_start_signed_validation();
 					let exec: ExecuteFn = Box::new(move |meter: &mut WeightMeter| {
+						// move to `SignedValidation` first: if the verifier rejects the leader on
+						// `start`, the signed pallet then starts it again on the next entry, as in
+						// any other block of `SignedValidation`.
+						Self::phase_transition(next_phase);
 						// defensive: signed phase has just began, verifier should be in a clear
 						// state and ready to accept a solution.
 						let _ = T::Verifier::start().defensive();
-						Self::phase_transition(next_phase);
 						meter.consume(weight)
 					});
 					(weight, exec)
@@ -2037,7 +2041,7 @@ mod phase_rotation {
 
 	#[test]
 	fn single_page() {
-		ExtBuilder::full()
+		ExtBuilder::full_single_submission()
 			.pages(1)
 			.election_start(13)
 			.fallback_mode(FallbackModes::Onchain)
@@ -2143,7 +2147,7 @@ mod phase_rotation {
 
 	#[test]
 	fn multi_page_2() {
-		ExtBuilder::full()
+		ExtBuilder::full_single_submission()
 			.pages(2)
 			.fallback_mode(FallbackModes::Onchain)
 			.election_start(12)
@@ -2256,7 +2260,7 @@ mod phase_rotation {
 
 	#[test]
 	fn multi_page_3() {
-		ExtBuilder::full()
+		ExtBuilder::full_single_submission()
 			.pages(3)
 			.fallback_mode(FallbackModes::Onchain)
 			.build_and_execute(|| {
@@ -2433,7 +2437,7 @@ mod phase_rotation {
 
 	#[test]
 	fn no_unsigned_phase() {
-		ExtBuilder::full()
+		ExtBuilder::full_single_submission()
 			.pages(3)
 			.unsigned_phase(0)
 			.election_start(16)
@@ -2760,7 +2764,7 @@ mod election_provider {
 	// basic scenario assessed.
 	#[test]
 	fn multi_page_elect_simple_works() {
-		ExtBuilder::full().build_and_execute(|| {
+		ExtBuilder::full_single_submission().build_and_execute(|| {
 			roll_to_signed_open();
 			assert!(MultiBlock::current_phase().is_signed());
 
@@ -2855,7 +2859,7 @@ mod election_provider {
 
 	#[test]
 	fn multi_page_elect_fast_track() {
-		ExtBuilder::full().build_and_execute(|| {
+		ExtBuilder::full_single_submission().build_and_execute(|| {
 			roll_to_signed_open();
 			let round = MultiBlock::round();
 			assert!(MultiBlock::current_phase().is_signed());
@@ -2914,7 +2918,7 @@ mod election_provider {
 
 	#[test]
 	fn elect_does_not_finish_without_call_of_page_0() {
-		ExtBuilder::full().build_and_execute(|| {
+		ExtBuilder::full_single_submission().build_and_execute(|| {
 			roll_to_signed_open();
 			assert!(MultiBlock::current_phase().is_signed());
 
@@ -3280,7 +3284,7 @@ mod manage_ops {
 	// This test is primarily checking the origin limits of this call, and will use scenario 2.
 	#[test]
 	fn force_rotate_round() {
-		ExtBuilder::full().build_and_execute(|| {
+		ExtBuilder::full_single_submission().build_and_execute(|| {
 			roll_to_signed_open();
 			let round = MultiBlock::round();
 			let paged =

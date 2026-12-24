@@ -361,13 +361,6 @@ pub mod pallet {
 		/// dictates how many signed solutions we can verify.
 		type MaxSubmissions: Get<u32>;
 
-		/// The ratio of the deposit to return in case a signed account submits a solution via
-		/// [`Pallet::register`], but later calls [`Pallet::bail`].
-		///
-		/// This should be large enough to cover for the deletion cost of possible all pages. To be
-		/// safe, you can put it to 100% to begin with to fully dis-incentivize bailing.
-		type BailoutGraceRatio: Get<Perbill>;
-
 		/// The ratio of the deposit to return in case a signed account is ejected from the queue.
 		///
 		/// This value is assumed to be 100% for accounts that are in the invulnerable list,
@@ -935,8 +928,6 @@ pub mod pallet {
 		Ejected(u32, T::AccountId),
 		/// The given account has been discarded.
 		Discarded(u32, T::AccountId),
-		/// The given account has bailed.
-		Bailed(u32, T::AccountId),
 	}
 
 	#[pallet::error]
@@ -965,11 +956,18 @@ pub mod pallet {
 		PotStillDepleted,
 		/// The page has more voters than a page of the voter snapshot.
 		TooManyVoters,
+		/// The claimed score would be rejected by the verifier: it is not strictly better than the
+		/// minimum score, or than the queued solution.
+		ScoreTooLow,
 	}
 
 	#[pallet::call]
 	impl<T: Config> Pallet<T> {
 		/// Register oneself for an upcoming signed election.
+		///
+		/// The claimed score must be one that the verifier would accept to start verifying:
+		/// strictly better than the minimum score, and than the queued solution if any. Otherwise
+		/// this fails with [`Error::ScoreTooLow`].
 		#[pallet::weight(SignedWeightsOf::<T>::register_eject())]
 		#[pallet::call_index(0)]
 		pub fn register(
@@ -978,6 +976,13 @@ pub mod pallet {
 		) -> DispatchResultWithPostInfo {
 			let who = ensure_signed(origin)?;
 			ensure!(crate::Pallet::<T>::current_phase().is_signed(), Error::<T>::PhaseNotSigned);
+			// a claim that the verifier would reject on `start` can never win.
+			ensure!(
+				<T::Verifier as crate::verifier::Verifier>::ensure_claimed_score_improves(
+					claimed_score
+				),
+				Error::<T>::ScoreTooLow
+			);
 
 			// note: we could already check if this is a duplicate here, but prefer keeping the code
 			// simple for now.
@@ -1042,26 +1047,9 @@ pub mod pallet {
 			}
 		}
 
-		/// Retract a submission.
-		///
-		/// A portion of the deposit may be returned, based on the [`Config::EjectGraceRatio`].
-		///
-		/// This will fully remove the solution from storage.
-		#[pallet::weight(SignedWeightsOf::<T>::bail())]
-		#[pallet::call_index(2)]
-		pub fn bail(origin: OriginFor<T>) -> DispatchResultWithPostInfo {
-			let who = ensure_signed(origin)?;
-			ensure!(crate::Pallet::<T>::current_phase().is_signed(), Error::<T>::PhaseNotSigned);
-			let round = Self::current_round();
-			let metadata = Submissions::<T>::take_submission_with_data(round, &who)
-				.ok_or(Error::<T>::NoSubmission)?;
-
-			let deposit = metadata.deposit;
-			Self::settle_deposit(round, &who, deposit, T::BailoutGraceRatio::get());
-			Self::deposit_event(Event::<T>::Bailed(round, who));
-
-			Ok(None.into())
-		}
+		// NOTE: call index 2 was `bail`, which let a submitter withdraw its own submission. It is
+		// removed: a registered submission stays until it is ejected, wins, is slashed, or is
+		// refunded unverified. Do not reuse this index.
 
 		/// Clear the data of a submitter form an old round.
 		///
@@ -1163,6 +1151,16 @@ pub mod pallet {
 
 	#[pallet::hooks]
 	impl<T: Config> Hooks<BlockNumberFor<T>> for Pallet<T> {
+		fn integrity_test() {
+			// The validation window must be able to verify every entry of a full queue, with one
+			// entry of slack. See [`Pallet::min_signed_validation_phase`].
+			assert!(
+				T::SignedPhase::get().is_zero() ||
+					T::SignedValidationPhase::get() >= Self::min_signed_validation_phase(),
+				"SignedValidationPhase must be at least Pages * (MaxSubmissions + 1)"
+			);
+		}
+
 		#[cfg(feature = "try-runtime")]
 		fn try_state(n: BlockNumberFor<T>) -> Result<(), sp_runtime::TryRuntimeError> {
 			Self::do_try_state(n)
@@ -1182,6 +1180,16 @@ impl<T: Config> Pallet<T> {
 
 	fn is_invulnerable(who: &T::AccountId) -> bool {
 		Invulnerables::<T>::get().contains(who)
+	}
+
+	/// The shortest [`crate::Config::SignedValidationPhase`] that this pallet accepts:
+	/// `Pages * (MaxSubmissions + 1)`.
+	///
+	/// Verifying one entry takes [`crate::Config::Pages`] blocks, so this is enough to verify every
+	/// entry of a full queue, one after the other, with one entry of slack.
+	pub fn min_signed_validation_phase() -> BlockNumberFor<T> {
+		let pages: BlockNumberFor<T> = T::Pages::get().into();
+		pages.saturating_mul(T::MaxSubmissions::get().saturating_add(1).into())
 	}
 
 	/// Transfer `amount` from [`Config::RewardSource`] pot to `to`, or mint if `None`.

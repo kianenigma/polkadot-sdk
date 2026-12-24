@@ -77,9 +77,6 @@ impl pallet_election_provider_multi_block_verifier::WeightInfo for MultiBlockEle
 }
 
 impl pallet_election_provider_multi_block_signed::WeightInfo for MultiBlockElectionWeightInfo {
-	fn bail() -> Weight {
-		unreachable!()
-	}
 	fn clear_old_round_data(_: u32) -> Weight {
 		unreachable!()
 	}

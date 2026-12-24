@@ -85,7 +85,6 @@ parameter_types! {
 	pub static SignedMaxSubmissions: u32 = 3;
 	pub static SignedRewardBase: Balance = 3;
 	pub static SignedPhaseSwitch: SignedSwitch = SignedSwitch::Real;
-	pub static BailoutGraceRatio: Perbill = Perbill::from_percent(20);
 	pub static EjectGraceRatio: Perbill = Perbill::from_percent(20);
 	pub static SignedRewardSource: Option<AccountId> = None;
 	pub static SignedSlashTarget: Option<AccountId> = None;
@@ -119,7 +118,6 @@ impl crate::signed::Config for Runtime {
 	type MaxFeeRefund = crate::signed::FullSubmissionFee<Runtime, FixedCallFee>;
 	type MaxSubmissions = SignedMaxSubmissions;
 	type RewardBase = SignedRewardBase;
-	type BailoutGraceRatio = BailoutGraceRatio;
 	type EjectGraceRatio = EjectGraceRatio;
 	type Slash = MockSlash;
 	type RewardSource = ActivePot<SignedRewardSource>;

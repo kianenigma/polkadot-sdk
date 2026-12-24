@@ -57,8 +57,9 @@ parameter_types! {
 		(1 * MINUTES)
 	);
 
-	/// validate up to 4 signed solution. Each solution.
-	pub storage SignedValidationPhase: u32 = prod_or_fast!(Pages::get() * 4, Pages::get());
+	/// Long enough to verify every entry of a full queue, with one entry of slack. This is the
+	/// shortest window the signed pallet accepts.
+	pub storage SignedValidationPhase: u32 = Pages::get() * (MaxSubmissions::get() + 1);
 
 	/// In each page, we may observe up to all of the validators.
 	pub MaxWinnersPerPage: u32 = MaxValidatorSet::get();
@@ -149,19 +150,18 @@ impl multi_block::verifier::Config for Runtime {
 }
 
 parameter_types! {
-	pub BailoutGraceRatio: Perbill = Perbill::from_percent(50);
 	pub EjectGraceRatio: Perbill = Perbill::from_percent(50);
 	pub DepositBase: Balance = 5 * UNITS;
 	pub DepositPerPage: Balance = 1 * UNITS;
 	pub RewardBase: Balance = 10 * UNITS;
-	pub MaxSubmissions: u32 = 8;
+	/// Fewer in `fast-runtime`, to keep the validation window short.
+	pub MaxSubmissions: u32 = prod_or_fast!(8, 2);
 	/// The DAP buffer account, used as the signed-phase reward pot.
 	pub SignedRewardPot: Option<AccountId> = Some(Dap::buffer_account());
 }
 
 impl multi_block::signed::Config for Runtime {
 	type Currency = Balances;
-	type BailoutGraceRatio = BailoutGraceRatio;
 	type EjectGraceRatio = EjectGraceRatio;
 	type DepositBase = DepositBase;
 	type DepositPerPage = DepositPerPage;
