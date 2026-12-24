@@ -104,7 +104,7 @@ pub mod pallet {
 	use super::*;
 	use frame_support::{
 		pallet_prelude::*,
-		traits::{fungibles::Refund, EnsureOrigin},
+		traits::{fungibles::Refund, AccountReference, EnsureOrigin, ReferenceKind},
 	};
 	use frame_system::pallet_prelude::*;
 	use sp_arithmetic::{traits::Unsigned, PerThing, Permill};
@@ -113,7 +113,7 @@ pub mod pallet {
 	pub struct Pallet<T>(_);
 
 	#[pallet::config]
-	pub trait Config: frame_system::Config {
+	pub trait Config: frame_system::Config<RuntimeReferenceReason: From<ReferenceReason>> {
 		/// Overarching event type.
 		#[allow(deprecated)]
 		type RuntimeEvent: From<Event<Self>> + IsType<<Self as frame_system::Config>::RuntimeEvent>;
@@ -358,6 +358,22 @@ pub mod pallet {
 			/// The account initiating the touch.
 			who: T::AccountId,
 		},
+	}
+
+	/// The reasons why this pallet references an account.
+	#[pallet::composite_enum]
+	pub enum ReferenceReason {
+		/// The account is swapping assets. Only there during the swap.
+		#[codec(index = 0)]
+		Swap,
+	}
+
+	impl AccountReference for ReferenceReason {
+		fn kind(&self) -> ReferenceKind {
+			match self {
+				Self::Swap => ReferenceKind::Sufficient,
+			}
+		}
 	}
 
 	#[pallet::error]
@@ -1187,12 +1203,12 @@ pub mod pallet {
 		) -> Result<(), DispatchError> {
 			let (asset_in, amount_in) = path.first().ok_or(Error::<T>::InvalidPath)?;
 			// Keep `sender` alive throughout, in case it is also `send_to`.
-			frame_system::Pallet::<T>::inc_sufficients(sender);
+			frame_system::Pallet::<T>::add_reference(sender, ReferenceReason::Swap)?;
 			let credit_in = Self::withdraw(asset_in.clone(), sender, *amount_in, keep_alive)?;
 
 			let credit_out = Self::credit_swap(credit_in, path).map_err(|(_, e)| e)?;
 			T::Assets::resolve(send_to, credit_out).map_err(|_| Error::<T>::BelowMinimum)?;
-			frame_system::Pallet::<T>::dec_sufficients(sender);
+			frame_system::Pallet::<T>::remove_reference(sender, ReferenceReason::Swap)?;
 
 			Ok(())
 		}

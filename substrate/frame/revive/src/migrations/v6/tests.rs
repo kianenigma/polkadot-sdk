@@ -19,13 +19,13 @@
 //!
 //! The contracts are deployed through the pallet and then given the references and the balance
 //! of a contract account at storage version 5: the existential deposit (ED) minted into the
-//! account, a consumer reference of the pallet and no provider reference of the pallet. The ED of
+//! account, and an unnamed consumer reference of the pallet. The ED of
 //! a contract is deactivated, the ED of a pre-compile is not. A contract built by the genesis
 //! config at storage version 5 has its ED and no reference of the pallet at all.
 
 use super::{Migration, Unchecked};
 use crate::{
-	AccountInfoOf, Code, Config, ContractInfo, Pallet,
+	AccountInfoOf, Code, Config, ContractInfo, Pallet, ReferenceReason,
 	address::AddressMapper,
 	migrations::UncheckedSteppedMigration,
 	precompiles::Precompile,
@@ -46,6 +46,7 @@ use frame_support::{
 	},
 	weights::{Weight, WeightMeter},
 };
+use frame_system::{StoredReferences, UnnamedCounts};
 use pallet_revive_fixtures::compile_module;
 use sp_core::H160;
 use sp_runtime::AccountId32;
@@ -53,7 +54,7 @@ use sp_runtime::AccountId32;
 /// The existential deposit of the native currency in these tests.
 const ED: u128 = 50;
 
-/// The reference counters of an account.
+/// The number of references of an account that provide for it, and that rely on it.
 #[derive(Debug, PartialEq, Eq)]
 struct Refs {
 	providers: u32,
@@ -86,14 +87,27 @@ fn ext() -> sp_io::TestExternalities {
 }
 
 /// Give `account` the references and the balance of an account at storage version 5: mint the ED
-/// into it and take away the provider reference of the pallet. `deactivate` also deactivates the
-/// ED, as the pallet did for a contract.
-fn to_version_five(account: &AccountId32, deactivate: bool) {
+/// into it, and store unnamed references, as before references had names. `own_consumer` is whether
+/// the pallet took a consumer reference. `deactivate` also deactivates the ED, as the pallet did
+/// for a contract.
+fn to_version_five(account: &AccountId32, own_consumer: bool, deactivate: bool) {
 	assert_ok!(<Test as Config>::Currency::mint_into(account, ED));
 	if deactivate {
 		Balances::deactivate(ED);
 	}
-	assert_ok!(System::dec_providers(account));
+	let counts = UnnamedCounts {
+		consumers: System::consumers(account) + own_consumer as u32,
+		providers: 1,
+		sufficients: 0,
+	};
+	frame_system::Account::<Test>::mutate(account, |info| {
+		info.references = StoredReferences::Unnamed(counts)
+	});
+}
+
+/// Whether the references of `account` are stored with their names.
+fn is_named(account: &AccountId32) -> bool {
+	matches!(frame_system::Account::<Test>::get(account).references, StoredReferences::Named(_))
 }
 
 /// Deploy a contract from `origin` and give its account the state of storage version 5. ALICE
@@ -104,7 +118,7 @@ fn contract_at_version_five(origin: AccountId32) -> Contract<Test> {
 	let contract = builder::bare_instantiate(Code::Upload(code))
 		.origin(crate::tests::RuntimeOrigin::signed(origin))
 		.build_and_unwrap_contract();
-	to_version_five(&contract.account_id, true);
+	to_version_five(&contract.account_id, true, true);
 	contract
 }
 
@@ -117,21 +131,20 @@ fn genesis_contract_at_version_five() -> Contract<Test> {
 		.origin(crate::tests::RuntimeOrigin::signed(BOB))
 		.salt(Some([0x6e; 32]))
 		.build_and_unwrap_contract();
-	to_version_five(&contract.account_id, false);
-	System::dec_consumers(&contract.account_id);
+	to_version_five(&contract.account_id, false, false);
 	contract
 }
 
 /// The pre-compile with a contract info, called once so that it has its contract info, and its
 /// account in the state of storage version 5.
-fn precompile_at_version_five() -> (H160, AccountId32) {
+fn precompile_at_version_five(own_consumer: bool) -> (H160, AccountId32) {
 	let address = H160(WithInfo::<Test>::MATCHER.base_address());
 	let output = builder::bare_call(address)
 		.data(IWithInfo::dummyCall {}.abi_encode())
 		.build_and_unwrap_result();
 	assert!(!output.did_revert());
 	let account = <Test as Config>::AddressMapper::to_account_id(&address);
-	to_version_five(&account, false);
+	to_version_five(&account, own_consumer, false);
 	(address, account)
 }
 
@@ -159,20 +172,20 @@ fn run_wrapped() -> Result<Option<H160>, SteppedMigrationError> {
 	}
 }
 
-/// A contract account that holds its ED and nothing else gets the provider reference of the
-/// pallet. Its ED, its consumer reference, the balance the contract sees and the issuance do not
+/// A contract account that holds its ED and nothing else gets the reference of the
+/// pallet. Its ED, the balance the contract sees and the issuance do not
 /// change.
 #[test]
-fn adds_a_provider_to_a_contract_account_with_its_ed() {
+fn adds_the_reference_to_a_contract_account_with_its_ed() {
 	ext().execute_with(|| {
 		let Contract { addr, account_id: account } = contract_at_version_five(BOB);
 		assert_eq!(Balances::total_balance(&account), ED);
-		assert_eq!(refs(&account), Refs { providers: 1, consumers: 1 });
+		assert!(!is_named(&account));
 		let (issuance_before, balance_before) = (issuance(), evm_balance(&addr));
 
 		run();
 
-		assert_eq!(refs(&account), Refs { providers: 2, consumers: 1 });
+		assert_eq!(refs(&account), Refs { providers: 2, consumers: 0 });
 		assert_eq!(Balances::total_balance(&account), ED, "the ED stays");
 		assert_eq!(evm_balance(&addr), balance_before);
 		assert_eq!(issuance(), issuance_before);
@@ -190,28 +203,28 @@ fn keeps_the_balance_of_a_contract_account_with_more_than_its_ed() {
 
 		run();
 
-		assert_eq!(refs(&account), Refs { providers: 2, consumers: 1 });
+		assert_eq!(refs(&account), Refs { providers: 2, consumers: 0 });
 		assert_eq!(Balances::total_balance(&account), ED + 100);
 		assert_eq!(evm_balance(&addr), Pallet::<Test>::convert_native_to_evm(100u128));
 		assert_eq!(issuance(), issuance_before);
 	});
 }
 
-/// A contract account with a storage deposit on hold gets the provider reference and keeps its
+/// A contract account with a storage deposit on hold gets the reference and keeps its
 /// hold, its ED and the consumer reference of the hold.
 #[test]
-fn adds_a_provider_to_a_contract_account_with_a_hold() {
+fn adds_the_reference_to_a_contract_account_with_a_hold() {
 	ext().execute_with(|| {
 		let Contract { addr, account_id: account } = contract_at_version_five(ALICE);
 		let reason = crate::HoldReason::StorageDepositReserve.into();
 		let held = Balances::balance_on_hold(&reason, &account);
 		assert!(held > 0, "ALICE pays the storage deposit in the native currency");
-		assert_eq!(refs(&account), Refs { providers: 1, consumers: 2 });
+		assert!(!is_named(&account));
 		let (issuance_before, balance_before) = (issuance(), evm_balance(&addr));
 
 		run();
 
-		assert_eq!(refs(&account), Refs { providers: 2, consumers: 2 });
+		assert_eq!(refs(&account), Refs { providers: 2, consumers: 1 });
 		assert_eq!(Balances::balance_on_hold(&reason, &account), held);
 		assert_eq!(Balances::free_balance(&account), ED);
 		assert_eq!(evm_balance(&addr), balance_before);
@@ -219,9 +232,8 @@ fn adds_a_provider_to_a_contract_account_with_a_hold() {
 	});
 }
 
-/// With the provider reference of the pallet, the free balance of a contract account with a hold
-/// can go to zero through `pallet_balances`, and the account stays. Before v6 the ED is the only
-/// provider and cannot leave.
+/// With the reference of the pallet, the free balance of a contract account with a hold
+/// can go to zero through `pallet_balances`, and the account stays.
 #[test]
 fn free_balance_of_a_converted_account_with_a_hold_can_go_to_zero() {
 	ext().execute_with(|| {
@@ -235,29 +247,27 @@ fn free_balance_of_a_converted_account_with_a_hold_can_go_to_zero() {
 				Fortitude::Polite,
 			)
 		};
-		assert!(burn().is_err(), "before v6 the ED is the only provider");
-
 		run();
 
 		assert_ok!(burn());
 		assert_eq!(Balances::free_balance(&account), 0);
 		assert!(System::account_exists(&account));
-		assert_eq!(refs(&account), Refs { providers: 1, consumers: 2 });
+		assert_eq!(refs(&account), Refs { providers: 1, consumers: 1 });
 	});
 }
 
-/// The account of a pre-compile with a contract info gets the provider reference like a contract
+/// The account of a pre-compile with a contract info gets the reference like a contract
 /// account.
 #[test]
-fn adds_a_provider_to_a_precompile_account() {
+fn adds_the_reference_to_a_precompile_account() {
 	ext().execute_with(|| {
-		let (address, account) = precompile_at_version_five();
-		assert_eq!(refs(&account), Refs { providers: 1, consumers: 1 });
+		let (address, account) = precompile_at_version_five(true);
+		assert!(!is_named(&account));
 		let (issuance_before, balance_before) = (issuance(), evm_balance(&address));
 
 		run();
 
-		assert_eq!(refs(&account), Refs { providers: 2, consumers: 1 });
+		assert_eq!(refs(&account), Refs { providers: 2, consumers: 0 });
 		assert_eq!(Balances::total_balance(&account), ED);
 		assert_eq!(evm_balance(&address), balance_before);
 		assert_eq!(issuance(), issuance_before);
@@ -265,18 +275,18 @@ fn adds_a_provider_to_a_precompile_account() {
 }
 
 /// The account of a contract built by the genesis config holds its ED and no reference of the
-/// pallet. It gets both the provider and the consumer reference. Its ED, the balance the contract
+/// pallet. It gets the reference. Its ED, the balance the contract
 /// sees and the issuance do not change.
 #[test]
-fn adds_both_references_to_a_genesis_contract_account() {
+fn adds_the_reference_to_a_genesis_contract_account() {
 	ext().execute_with(|| {
 		let Contract { addr, account_id: account } = genesis_contract_at_version_five();
-		assert_eq!(refs(&account), Refs { providers: 1, consumers: 0 });
+		assert!(!is_named(&account));
 		let (issuance_before, balance_before) = (issuance(), evm_balance(&addr));
 
 		run();
 
-		assert_eq!(refs(&account), Refs { providers: 2, consumers: 1 });
+		assert_eq!(refs(&account), Refs { providers: 2, consumers: 0 });
 		assert_eq!(Balances::total_balance(&account), ED, "the ED stays");
 		assert_eq!(evm_balance(&addr), balance_before);
 		assert_eq!(issuance(), issuance_before);
@@ -286,24 +296,23 @@ fn adds_both_references_to_a_genesis_contract_account() {
 /// The account of a pre-compile without a consumer reference, as it is when the account existed
 /// before the pre-compile stored its contract info, gets both references.
 #[test]
-fn adds_both_references_to_a_precompile_account_without_a_consumer() {
+fn adds_the_reference_to_a_precompile_account_without_a_consumer() {
 	ext().execute_with(|| {
-		let (address, account) = precompile_at_version_five();
-		System::dec_consumers(&account);
-		assert_eq!(refs(&account), Refs { providers: 1, consumers: 0 });
+		let (address, account) = precompile_at_version_five(false);
+		assert!(!is_named(&account));
 		let balance_before = evm_balance(&address);
 
 		run();
 
-		assert_eq!(refs(&account), Refs { providers: 2, consumers: 1 });
+		assert_eq!(refs(&account), Refs { providers: 2, consumers: 0 });
 		assert_eq!(evm_balance(&address), balance_before);
 	});
 }
 
 /// A contract row whose account does not exist in the system pallet gets an account with the
-/// provider and the consumer reference of the pallet, and no balance.
+/// reference of the pallet, and no balance.
 #[test]
-fn adds_both_references_to_a_contract_row_without_an_account() {
+fn adds_the_reference_to_a_contract_row_without_an_account() {
 	ext().execute_with(|| {
 		let address = H160::repeat_byte(0x5a);
 		let account = <Test as Config>::AddressMapper::to_account_id(&address);
@@ -313,24 +322,28 @@ fn adds_both_references_to_a_contract_row_without_an_account() {
 
 		run();
 
-		assert_eq!(refs(&account), Refs { providers: 1, consumers: 1 });
+		assert_eq!(refs(&account), Refs { providers: 1, consumers: 0 });
 		assert_eq!(Balances::total_balance(&account), 0);
 		assert_eq!(issuance(), issuance_before);
 	});
 }
 
-/// An account with consumer references besides the one of the pallet keeps their number: it
-/// takes no consumer reference.
+/// Consumer references besides the one of the pallet stay.
 #[test]
-fn keeps_the_consumer_count_of_an_account_with_consumers() {
+fn keeps_the_consumers_of_others() {
 	ext().execute_with(|| {
 		let Contract { account_id: account, .. } = contract_at_version_five(BOB);
-		assert_ok!(System::inc_consumers(&account));
-		assert_eq!(refs(&account), Refs { providers: 1, consumers: 2 });
+		frame_system::Account::<Test>::mutate(&account, |info| {
+			info.references = StoredReferences::Unnamed(UnnamedCounts {
+				consumers: 2,
+				providers: 1,
+				sufficients: 0,
+			})
+		});
 
 		run();
 
-		assert_eq!(refs(&account), Refs { providers: 2, consumers: 2 });
+		assert_eq!(refs(&account), Refs { providers: 2, consumers: 1 });
 	});
 }
 
@@ -430,8 +443,8 @@ fn runs_only_at_storage_version_five() {
 			assert_eq!(run_wrapped(), expected, "at version {version}");
 
 			drop(guard);
-			let providers = if runs { 2 } else { 1 };
-			assert_eq!(refs(&account), Refs { providers, consumers: 1 }, "at version {version}");
+			assert_eq!(is_named(&account), runs, "at version {version}");
+			assert_eq!(refs(&account), Refs { providers: 2, consumers: 0 });
 			let after = if runs { 6 } else { version };
 			assert_eq!(Pallet::<Test>::on_chain_storage_version(), after, "at version {version}");
 
@@ -452,14 +465,14 @@ fn pre_and_post_upgrade_pass_through_the_version_check() {
 		contract_at_version_five(BOB);
 		contract_at_version_five(ALICE);
 		let genesis = genesis_contract_at_version_five();
-		precompile_at_version_five();
+		precompile_at_version_five(true);
 		StorageVersion::new(5).put::<Pallet<Test>>();
 
 		let state = Migration::<Test>::pre_upgrade().unwrap();
 		assert_eq!(run_wrapped(), Ok(None));
 		assert_eq!(Migration::<Test>::post_upgrade(state), Ok(()));
 		assert_eq!(Pallet::<Test>::on_chain_storage_version(), 6);
-		assert_eq!(refs(&genesis.account_id), Refs { providers: 2, consumers: 1 });
+		assert_eq!(refs(&genesis.account_id), Refs { providers: 2, consumers: 0 });
 	});
 }
 
@@ -475,7 +488,7 @@ fn pre_upgrade_rejects_a_row_that_does_not_decode() {
 	});
 }
 
-/// `post_upgrade` fails when a contract account has no provider or no consumer reference, when
+/// `post_upgrade` fails when a contract account does not have the reference of the pallet, when
 /// the dust of a contract account changed, when a row is at another address and when the number
 /// of contract accounts changed.
 #[cfg(feature = "try-runtime")]
@@ -488,19 +501,10 @@ fn post_upgrade_checks_every_contract_account() {
 		let state = <Unchecked<Test> as UncheckedSteppedMigration>::pre_upgrade().unwrap();
 		run();
 		assert_eq!(post_upgrade(state.clone()), Ok(()));
-		let set_refs = |refs: Refs| {
-			frame_system::Account::<Test>::mutate(&account, |info| {
-				info.references =
-					frame_system::AccountReferences::legacy(refs.consumers, refs.providers, 0);
-			})
-		};
-		let converted = refs(&account);
 
-		set_refs(Refs { providers: 0, consumers: converted.consumers });
+		assert_ok!(System::remove_reference(&account, ReferenceReason::Contract));
 		assert_eq!(post_upgrade(state.clone()), not_converted);
-		set_refs(Refs { providers: converted.providers, consumers: 0 });
-		assert_eq!(post_upgrade(state.clone()), not_converted);
-		set_refs(converted);
+		assert_ok!(System::add_reference(&account, ReferenceReason::Contract));
 
 		let set_dust = |dust| {
 			AccountInfoOf::<Test>::mutate(addr, |info| {
@@ -513,12 +517,9 @@ fn post_upgrade_checks_every_contract_account() {
 
 		let other = H160::repeat_byte(0x77);
 		let other_account = <Test as Config>::AddressMapper::to_account_id(&other);
-		let Refs { providers, consumers } = refs(&account);
 		let row = AccountInfoOf::<Test>::take(addr).expect("the contract has a row");
 		AccountInfoOf::<Test>::insert(other, row);
-		frame_system::Account::<Test>::mutate(&other_account, |info| {
-			info.references = frame_system::AccountReferences::legacy(consumers, providers, 0);
-		});
+		assert_ok!(System::add_reference(&other_account, ReferenceReason::Contract));
 		assert_eq!(post_upgrade(state.clone()), not_converted);
 		let row = AccountInfoOf::<Test>::take(other).expect("the row was moved here");
 		AccountInfoOf::<Test>::insert(addr, row);
@@ -541,8 +542,8 @@ fn post_upgrade_ignores_what_other_pallets_change() {
 		let state = <Unchecked<Test> as UncheckedSteppedMigration>::pre_upgrade().unwrap();
 
 		assert_ok!(<Test as Config>::Currency::mint_into(&account, 1_000));
-		System::inc_providers(&account);
-		assert_ok!(System::inc_consumers(&account));
+		System::add_test_provider(&account);
+		assert_ok!(System::add_test_consumer(&account));
 		Balances::deactivate(1);
 		run();
 

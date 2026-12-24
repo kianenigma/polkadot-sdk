@@ -75,7 +75,10 @@ type AccountIdLookupOf<T> = <<T as SystemConfig>::Lookup as StaticLookup>::Sourc
 #[frame_support::pallet]
 pub mod pallet {
 	use super::*;
-	use frame_support::{pallet_prelude::*, traits::ExistenceRequirement};
+	use frame_support::{
+		pallet_prelude::*,
+		traits::{AccountReference, ExistenceRequirement, ReferenceKind, VariantCount},
+	};
 	use frame_system::{ensure_signed, pallet_prelude::OriginFor};
 
 	/// The in-code storage version.
@@ -126,7 +129,9 @@ pub mod pallet {
 
 	#[pallet::config]
 	/// The module configuration trait.
-	pub trait Config<I: 'static = ()>: frame_system::Config {
+	pub trait Config<I: 'static = ()>:
+		frame_system::Config<RuntimeReferenceReason: From<ReferenceReason<I>>>
+	{
 		/// The overarching event type.
 		#[allow(deprecated)]
 		type RuntimeEvent: From<Event<Self, I>>
@@ -594,6 +599,27 @@ pub mod pallet {
 			attribute: PalletAttributes<T::CollectionId>,
 			value: BoundedVec<u8, T::ValueLimit>,
 		},
+	}
+
+	/// The reasons why this pallet references an account.
+	#[pallet::composite_enum]
+	pub enum ReferenceReason<I: 'static = ()> {
+		/// The account is willing to accept the ownership of a collection.
+		#[codec(index = 0)]
+		OwnershipAcceptance,
+	}
+
+	impl<I: 'static> AccountReference for ReferenceReason<I>
+	where
+		Self: VariantCount + Encode + Decode + Copy + Eq,
+	{
+		fn kind(&self) -> ReferenceKind {
+			match self {
+				Self::OwnershipAcceptance => ReferenceKind::Evictable,
+				// Hidden variant of enums with an instance, which is never created.
+				Self::__Ignore(_) => ReferenceKind::Blocking,
+			}
+		}
 	}
 
 	#[pallet::error]
@@ -1937,3 +1963,13 @@ pub mod pallet {
 }
 
 sp_core::generate_feature_enabled_macro!(runtime_benchmarks_enabled, feature = "runtime-benchmarks", $);
+
+impl<T: Config<I>, I: 'static> frame_system::NameReferences<T> for Pallet<T, I> {
+	type Hints = ();
+
+	fn name_references(who: &T::AccountId, _: &(), naming: &mut frame_system::Naming<T>) {
+		if OwnershipAcceptance::<T, I>::contains_key(who) {
+			naming.name_once(ReferenceReason::<I>::OwnershipAcceptance);
+		}
+	}
+}

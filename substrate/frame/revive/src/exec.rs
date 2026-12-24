@@ -18,7 +18,7 @@
 use crate::{
 	AccountInfo, AccountInfoOf, BalanceOf, BalanceWithDust, Code, CodeInfo, CodeInfoOf,
 	CodeRemoved, Config, ContractInfo, ContractLogTopics, Error, Event, ImmutableData,
-	ImmutableDataOf, LOG_TARGET, Pallet as Contracts, RuntimeCosts,
+	ImmutableDataOf, LOG_TARGET, Pallet as Contracts, ReferenceReason, RuntimeCosts,
 	access_list::{
 		self, Access, AccessList, CallItems, CodeLoadWarmth, StorageItems, StorageOp, Summarized,
 	},
@@ -1667,8 +1667,7 @@ where
 			// constructor.
 			if entry_point == ExportedFunction::Constructor {
 				let is_new = !<System<T>>::account_exists(account_id);
-				<System<T>>::inc_providers(account_id);
-				<System<T>>::inc_consumers(account_id)?;
+				<System<T>>::add_reference(account_id, ReferenceReason::Contract)?;
 				if is_new {
 					T::Deposit::init_contract(account_id)?;
 				}
@@ -1694,8 +1693,7 @@ where
 			}
 
 			if frame.precompile_info_is_new && frame.delegate.is_none() {
-				<System<T>>::inc_providers(account_id);
-				<System<T>>::inc_consumers(account_id)?;
+				<System<T>>::add_reference(account_id, ReferenceReason::Contract)?;
 			}
 
 			// Every non delegate call or instantiate also optionally transfers the balance.
@@ -2250,9 +2248,8 @@ where
 			Self::refund_on_terminate(exec_config, contract_account, origin)
 		})
 		.unwrap_or_default();
-		<System<T>>::dec_consumers(contract_account);
-		Self::best_effort(&contract_address, "release the provider reference", || {
-			<System<T>>::dec_providers(contract_account)
+		Self::best_effort(&contract_address, "release the reference to the account", || {
+			<System<T>>::remove_reference(contract_account, ReferenceReason::Contract)
 		});
 
 		// Send the balance that arrived after the termination was scheduled. `Preserve` leaves
@@ -2291,7 +2288,8 @@ where
 
 		let ed = T::Currency::minimum_balance();
 		let ed_refund = if ed_paid_by_origin.contains(contract_account) &&
-			dust == 0 && T::Currency::total_balance(contract_account) == ed &&
+			dust == 0 &&
+			T::Currency::total_balance(contract_account) == ed &&
 			<System<T>>::consumers(contract_account) == 0
 		{
 			Self::best_effort(&contract_address, "refund the existential deposit", || {

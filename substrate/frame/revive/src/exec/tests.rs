@@ -881,7 +881,11 @@ fn code_hash_returns_proper_values() {
 		frame_system::Account::<Test>::insert(
 			<Test as Config>::AddressMapper::to_account_id(&ALICE_ADDR),
 			AccountInfo {
-				references: frame_system::AccountReferences::legacy(1, 1, 0),
+				references: frame_system::StoredReferences::Unnamed(frame_system::UnnamedCounts {
+					consumers: 1,
+					providers: 1,
+					sufficients: 0,
+				}),
 				..Default::default()
 			},
 		);

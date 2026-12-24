@@ -72,16 +72,19 @@ impl<T: Config> Delegation<T> {
 
 		if self.amount.is_zero() {
 			if exists {
-				<Delegators<T>>::remove(key);
 				// Remove provider if no delegation left.
-				let _ = frame_system::Pallet::<T>::dec_providers(key).defensive();
+				let _ =
+					frame_system::Pallet::<T>::remove_reference(key, ReferenceReason::Delegator)
+						.defensive();
+				<Delegators<T>>::remove(key);
 			}
 			return;
 		}
 
 		if !exists {
 			// this is a new delegation. Provide for this account.
-			frame_system::Pallet::<T>::inc_providers(key);
+			let _ = frame_system::Pallet::<T>::add_reference(key, ReferenceReason::Delegator)
+				.defensive();
 		}
 
 		<Delegators<T>>::insert(key, self);

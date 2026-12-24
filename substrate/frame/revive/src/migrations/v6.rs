@@ -17,23 +17,18 @@
 
 //! # Multi-Block Migration v6
 //!
-//! Adds the provider reference of the pallet to the account of every contract, and its consumer
-//! reference where the account has none.
+//! Adds the reference of the pallet to the account of every contract.
 //!
-//! From storage version 6 on, the pallet holds a provider and a consumer reference on the account
-//! of every contract, and on the account of every pre-compile with a contract info, from its
-//! creation until its deletion. Before, it held the consumer reference only, and the existential
-//! deposit (ED) on the account provided for it. The two kinds of account cannot be told apart by
-//! their references, so v6 converts every account of the earlier kind before the pallet takes
-//! calls again.
+//! From storage version 6 on, the pallet references the account of every contract, and the account
+//! of every pre-compile with a contract info, for [`ReferenceReason::Contract`], from its creation
+//! until its deletion. This provides for the account. Before, the existential deposit (ED) on the
+//! account did.
 //!
 //! v6 walks `AccountInfoOf`. For every row of type contract, which includes the contract info of a
-//! pre-compile, it adds one provider reference to the account. If the account has no consumer
-//! reference, it adds one as well. That is the case of a contract built by the genesis config,
-//! and of a pre-compile whose account existed before its contract info was stored. An account
-//! with consumer references keeps their number, as the one of the pallet cannot be told apart
-//! from the others. Rows of plain and EIP-7702 delegated EOAs are left alone: the pallet holds no
-//! references on their accounts.
+//! pre-compile, it adds the reference. This does nothing if the reference is already there, as on a
+//! chain where the account got the names of its references before, see [`frame_system::naming`].
+//! Rows of plain and EIP-7702 delegated EOAs are left alone: the pallet does not reference their
+//! accounts.
 //!
 //! v6 moves no balance. The ED stays on every account, and v6 changes neither the total nor the
 //! active issuance. The balance a contract sees does not change either: it leaves the ED out
@@ -45,8 +40,7 @@
 //! in the layout of storage version 5, and the step that fails is rolled back as a whole.
 //!
 //! A failed step rolls back only itself: the rows converted in earlier steps keep the references
-//! v6 added. v6 is therefore resumed from the stored cursor, never restarted from the first row,
-//! which would add a second provider reference to the rows already converted.
+//! v6 added.
 //!
 //! v6 relies on the pallet refusing calls and instantiations while multi-block migrations run: no
 //! contract is created in the layout of version 6 before v6 has completed.
@@ -56,7 +50,7 @@
 //! `OriginalAccount`.
 
 use super::{UncheckedSteppedMigration, VersionedSteppedMigration};
-use crate::{AddressMapper, Config, LOG_TARGET, weights::WeightInfo};
+use crate::{AddressMapper, Config, LOG_TARGET, ReferenceReason, weights::WeightInfo};
 use core::marker::PhantomData;
 use frame_support::{migrations::SteppedMigrationError, weights::WeightMeter};
 use layout::{AccountInfoOf, AccountType};
@@ -110,17 +104,16 @@ impl<T: Config> UncheckedSteppedMigration for Unchecked<T> {
 		let state = State::read::<T>()?;
 		log::info!(
 			target: LOG_TARGET,
-			"v6: {} contract accounts to convert, {} of them pre-compiles, {} without a consumer",
+			"v6: {} contract accounts to convert, {} of them pre-compiles",
 			state.accounts.len(),
 			state.precompiles,
-			state.accounts.iter().filter(|account| account.consumers == 0).count(),
 		);
 		Ok(state.encode())
 	}
 
 	/// Checks that no contract account was added or removed, and that every recorded account has
-	/// the same dust and at least one provider and one consumer reference. Balances, the issuance
-	/// and exact reference counts are not checked: in the blocks between `pre_upgrade` and
+	/// the same dust and is referenced as a contract. Balances, the issuance and other references
+	/// are not checked: in the blocks between `pre_upgrade` and
 	/// `post_upgrade` other pallets can change them.
 	#[cfg(feature = "try-runtime")]
 	fn post_upgrade(state: Vec<u8>) -> Result<(), sp_runtime::TryRuntimeError> {
@@ -137,15 +130,8 @@ impl<T: Config> Unchecked<T> {
 	/// Visit the next `AccountInfoOf` row after `last`, returning its address, or `None` once no
 	/// row is left.
 	///
-	/// A row of type contract gets one provider reference on its account, and a consumer reference
-	/// if the account has none. An account with consumer references keeps their number: one of
-	/// them is taken to be the one of the pallet. Fails, writing nothing, if the value of the row
-	/// does not decode.
-	///
-	/// `inc_consumers` cannot fail here with a `MaxConsumers` of at least 1. It fails with
-	/// `NoProviders` on an account without a provider reference, and the account has just taken
-	/// one. It fails with `TooManyConsumers` on an account at the consumer limit, and the account
-	/// has no consumer reference. An error fails the step all the same.
+	/// A row of type contract gets a [`ReferenceReason::Contract`] on its account. Fails, writing
+	/// nothing, if the value of the row does not decode.
 	pub fn step_once(last: Option<H160>) -> Result<Option<H160>, SteppedMigrationError> {
 		let mut addresses = match last {
 			Some(last) => AccountInfoOf::<T>::iter_keys_from_key(last),
@@ -160,13 +146,12 @@ impl<T: Config> Unchecked<T> {
 		})?;
 		if let AccountType::Contract(_) = info.account_type {
 			let account = T::AddressMapper::to_account_id(&address);
-			frame_system::Pallet::<T>::inc_providers(&account);
-			if frame_system::Pallet::<T>::consumers(&account) == 0 {
-				frame_system::Pallet::<T>::inc_consumers(&account).map_err(|err| {
-					log::error!(target: LOG_TARGET, "v6: no consumer reference on {address:?}: {err:?}");
+			frame_system::Pallet::<T>::add_reference(&account, ReferenceReason::Contract).map_err(
+				|err| {
+					log::error!(target: LOG_TARGET, "v6: no reference on {address:?}: {err:?}");
 					SteppedMigrationError::Failed
-				})?;
-			}
+				},
+			)?;
 		}
 		Ok(Some(address))
 	}
@@ -256,7 +241,7 @@ mod layout {
 #[cfg(feature = "try-runtime")]
 mod checks {
 	use super::layout::{AccountInfoOf, AccountType};
-	use crate::{AddressMapper, Config, LOG_TARGET};
+	use crate::{AddressMapper, Config, LOG_TARGET, ReferenceReason};
 	use alloc::vec::Vec;
 	use codec::{Decode, Encode};
 	use sp_core::H160;
@@ -266,8 +251,7 @@ mod checks {
 	#[derive(Encode, Decode)]
 	pub struct Account {
 		pub address: H160,
-		pub providers: u32,
-		pub consumers: u32,
+		pub referenced: bool,
 		pub dust: u32,
 	}
 
@@ -297,8 +281,10 @@ mod checks {
 				let account = T::AddressMapper::to_account_id(&address);
 				accounts.push(Account {
 					address,
-					providers: frame_system::Pallet::<T>::providers(&account),
-					consumers: frame_system::Pallet::<T>::consumers(&account),
+					referenced: frame_system::Pallet::<T>::has_reference(
+						&account,
+						ReferenceReason::Contract,
+					),
 					dust: info.dust,
 				});
 			}
@@ -307,15 +293,15 @@ mod checks {
 
 		/// Check `after`, read after the migration, against `self`, read before it.
 		///
-		/// Passes if the same contract accounts are listed, each with the same dust and with at
-		/// least one provider and one consumer reference.
+		/// Passes if the same contract accounts are listed, each with the same dust and with the
+		/// reference of the pallet.
 		///
 		/// On a live chain `pre_upgrade` and `post_upgrade` are blocks apart, and those blocks run
 		/// the hooks of other pallets and process messages. These can mint and burn, transfer to a
 		/// contract account, and add or remove references of other pallets on it, so the balances,
-		/// the issuance and the exact reference counts are not checked. They cannot run a contract
+		/// the issuance and other references are not checked. They cannot run a contract
 		/// while the migration runs, so the rows of `AccountInfoOf`, and the dust in them, stay as
-		/// they are. Only the pallet removes the provider reference v6 adds.
+		/// they are. Only the pallet removes the reference v6 adds.
 		pub fn check(&self, after: &Self) -> Result<(), TryRuntimeError> {
 			if self.accounts.len() != after.accounts.len() {
 				log::error!(
@@ -327,19 +313,15 @@ mod checks {
 				return Err("v6: the number of contract accounts changed".into());
 			}
 			for (before, after) in self.accounts.iter().zip(&after.accounts) {
-				if after.address != before.address ||
-					after.dust != before.dust ||
-					after.providers == 0 ||
-					after.consumers == 0
+				if after.address != before.address || after.dust != before.dust || !after.referenced
 				{
 					log::error!(
 						target: LOG_TARGET,
-						"v6: contract account {:?} has providers {}, consumers {}, dust {}; \
-						 expected {:?} with at least one provider and one consumer, dust {}",
+						"v6: contract account {:?} has dust {} and is referenced: {}; \
+						 expected {:?} with dust {}, referenced",
 						after.address,
-						after.providers,
-						after.consumers,
 						after.dust,
+						after.referenced,
 						before.address,
 						before.dust,
 					);
