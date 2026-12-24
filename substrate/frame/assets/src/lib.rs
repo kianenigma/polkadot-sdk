@@ -192,8 +192,9 @@ use frame_support::{
 			WithdrawConsequence,
 		},
 		BalanceStatus::Reserved,
-		Currency, EnsureOriginWithArg, Incrementable, ReservableCurrency, StoredMap,
+		ConstU32, Currency, EnsureOriginWithArg, Incrementable, ReservableCurrency, StoredMap,
 	},
+	BoundedVec,
 };
 use frame_system::Config as SystemConfig;
 
@@ -339,7 +340,10 @@ pub mod pallet {
 	use codec::HasCompact;
 	use frame_support::{
 		pallet_prelude::*,
-		traits::{tokens::ProvideAssetReserves, AccountTouch, ContainsPair},
+		traits::{
+			tokens::ProvideAssetReserves, AccountReference, AccountTouch, ContainsPair,
+			ReferenceKind, VariantCount,
+		},
 	};
 	use frame_system::pallet_prelude::*;
 
@@ -405,7 +409,9 @@ pub mod pallet {
 
 	#[pallet::config(with_default)]
 	/// The module configuration trait.
-	pub trait Config<I: 'static = ()>: frame_system::Config {
+	pub trait Config<I: 'static = ()>:
+		frame_system::Config<RuntimeReferenceReason: From<ReferenceReason<I>>>
+	{
 		/// The overarching event type.
 		#[pallet::no_default_bounds]
 		#[allow(deprecated)]
@@ -791,6 +797,31 @@ pub mod pallet {
 		BurnedDebt { asset_id: T::AssetId, amount: T::Balance },
 	}
 
+	/// The reasons why this pallet references an account.
+	#[pallet::composite_enum]
+	pub enum ReferenceReason<I: 'static = ()> {
+		/// The account has a balance of a non-sufficient asset. Once for each of them.
+		#[codec(index = 0)]
+		Asset,
+		/// The account has a balance of a sufficient asset. Once for each of them.
+		#[codec(index = 1)]
+		SufficientAsset,
+	}
+
+	impl<I: 'static> AccountReference for ReferenceReason<I>
+	where
+		Self: VariantCount + Encode + Decode + Copy + Eq,
+	{
+		fn kind(&self) -> ReferenceKind {
+			match self {
+				Self::Asset => ReferenceKind::Evictable,
+				Self::SufficientAsset => ReferenceKind::Sufficient,
+				// Hidden variant of enums with an instance, which is never created.
+				Self::__Ignore(_) => ReferenceKind::Blocking,
+			}
+		}
+	}
+
 	#[pallet::error]
 	pub enum Error<T, I = ()> {
 		/// Account balance must be greater than or equal to the transfer amount.
@@ -809,9 +840,9 @@ pub mod pallet {
 		BadWitness,
 		/// Minimum balance should be non-zero.
 		MinBalanceZero,
-		/// Unable to add an item to the account. Either no provider reference exists to allow a
-		/// non-zero balance of a non-self-sufficient asset, or the account does not accept items,
-		/// or it has the maximum number of them.
+		/// Unable to reference the account in `system`. Either no provider reference exists to
+		/// allow a non-zero balance of a non-self-sufficient asset, or the account does not accept
+		/// it, or it has the maximum number of them.
 		UnavailableConsumer,
 		/// Invalid metadata given.
 		BadMetadata,
@@ -849,8 +880,6 @@ pub mod pallet {
 		TooManyReserves,
 		/// The asset deposit could not be fully moved due to a lock or freeze on the owner.
 		IncompleteDepositTransfer,
-		/// The asset-account does not exist because of an unnamed system reference.
-		NoUnnamedReference,
 	}
 
 	#[pallet::hooks]
@@ -2007,25 +2036,6 @@ pub mod pallet {
 			Self::unchecked_update_reserves(id, reserves)?;
 			Ok(())
 		}
-
-		/// Replace the unnamed system reference, which was placed on `who` when it first received
-		/// the asset `id`, by one that is counted as an item.
-		///
-		/// Can be called by any signed origin, and is free if there was something to replace. The
-		/// balance does not change.
-		#[pallet::call_index(34)]
-		// TODO: benchmark. `touch` accesses a superset of this.
-		#[pallet::weight(T::WeightInfo::touch())]
-		pub fn name_reference(
-			origin: OriginFor<T>,
-			id: T::AssetIdParameter,
-			who: AccountIdLookupOf<T>,
-		) -> DispatchResultWithPostInfo {
-			ensure_signed(origin)?;
-			let who = T::Lookup::lookup(who)?;
-			Self::do_name_reference(id.into(), &who)?;
-			Ok(Pays::No.into())
-		}
 	}
 
 	#[pallet::view_functions]
@@ -2068,7 +2078,8 @@ pub mod pallet {
 			match Asset::<T, I>::get(&asset) {
 				// refer to the [`Self::new_account`] function for more details.
 				Some(info) if info.is_sufficient => false,
-				Some(_) if frame_system::Pallet::<T>::can_add_items(who, 1) => false,
+				// Leave room for one more, since this is often asked about a few assets at once.
+				Some(_) if Self::has_room_for_assets(who, 2) => false,
 				Some(_) => !Account::<T, I>::contains_key(asset, who),
 				_ => true,
 			}
@@ -2190,3 +2201,35 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 }
 
 sp_core::generate_feature_enabled_macro!(runtime_benchmarks_enabled, feature = "runtime-benchmarks", $);
+
+/// The assets of an account cannot be found by the account, so the hint is a list of them.
+impl<T: Config<I>, I: 'static> frame_system::NameReferences<T> for Pallet<T, I> {
+	type Hints = BoundedVec<T::AssetId, ConstU32<64>>;
+
+	fn name_references(
+		who: &T::AccountId,
+		assets: &Self::Hints,
+		naming: &mut frame_system::Naming<T>,
+	) {
+		for id in assets {
+			Account::<T, I>::mutate_exists(id, who, |maybe_account| {
+				let Some(account) = maybe_account.as_mut() else { return };
+				match account.reason {
+					ExistenceReason::Consumer => {
+						account.reason = ExistenceReason::Evictable;
+						naming.name(ReferenceReason::<I>::Asset);
+					},
+					ExistenceReason::Sufficient => {
+						account.reason = ExistenceReason::SelfSufficient;
+						naming.name(ReferenceReason::<I>::SufficientAsset);
+					},
+					ExistenceReason::Evictable |
+					ExistenceReason::SelfSufficient |
+					ExistenceReason::DepositHeld(..) |
+					ExistenceReason::DepositRefunded |
+					ExistenceReason::DepositFrom(..) => {},
+				}
+			});
+		}
+	}
+}

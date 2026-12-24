@@ -19,7 +19,11 @@
 
 use super::*;
 use alloc::vec;
-use frame_support::{defensive, traits::Get, BoundedVec};
+use frame_support::{
+	defensive,
+	traits::{Defensive, Get, ReferenceKind},
+	BoundedVec,
+};
 use sp_runtime::traits::ConstU32;
 
 #[must_use]
@@ -78,15 +82,13 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 				ExistenceReason::DepositFrom(depositor.clone(), deposit)
 			}
 		} else if d.is_sufficient {
-			frame_system::Pallet::<T>::add_sufficient_item(who)?;
+			frame_system::Pallet::<T>::add_reference(who, ReferenceReason::<I>::SufficientAsset)?;
 			d.sufficients.saturating_inc();
-			ExistenceReason::SufficientItem
+			ExistenceReason::SelfSufficient
 		} else {
-			// Items never take away the possibility to add another kind of reference, so there is
-			// no need to leave room for one.
-			frame_system::Pallet::<T>::add_item(who)
+			frame_system::Pallet::<T>::add_reference(who, ReferenceReason::<I>::Asset)
 				.map_err(|_| Error::<T, I>::UnavailableConsumer)?;
-			ExistenceReason::Item
+			ExistenceReason::Evictable
 		};
 		d.accounts = accounts;
 		Ok(reason)
@@ -101,6 +103,39 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 		Ok(())
 	}
 
+	/// Whether `who` can have `amount` more assets that are neither sufficient nor backed by a
+	/// deposit.
+	pub(super) fn has_room_for_assets(who: &T::AccountId, amount: u32) -> bool {
+		let evictable = frame_system::Pallet::<T>::references(who)
+			.count_kind(|kind| matches!(kind, ReferenceKind::Evictable));
+		evictable.saturating_add(amount) <= T::MaxConsumers::get() &&
+			frame_system::Pallet::<T>::can_add_reference(who, ReferenceReason::<I>::Asset)
+	}
+
+	/// Gives a name to the system reference of an asset account, if it was placed before references
+	/// had names.
+	///
+	/// Returns the new reason of the asset account, which has to be stored if the account stays.
+	fn name_system_reference(
+		who: &T::AccountId,
+		reason: ExistenceReasonOf<T, I>,
+	) -> ExistenceReasonOf<T, I> {
+		match reason {
+			ExistenceReason::Consumer => {
+				frame_system::Pallet::<T>::name_reference(who, ReferenceReason::<I>::Asset);
+				ExistenceReason::Evictable
+			},
+			ExistenceReason::Sufficient => {
+				frame_system::Pallet::<T>::name_reference(
+					who,
+					ReferenceReason::<I>::SufficientAsset,
+				);
+				ExistenceReason::SelfSufficient
+			},
+			reason => reason,
+		}
+	}
+
 	pub(super) fn dead_account(
 		who: &T::AccountId,
 		d: &mut AssetDetails<T::Balance, T::AccountId, DepositBalanceOf<T, I>>,
@@ -109,19 +144,23 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 	) -> DeadConsequence {
 		use ExistenceReason::*;
 
-		#[allow(deprecated)]
-		match *reason {
-			Consumer => frame_system::Pallet::<T>::dec_consumers(who),
-			Item => {
-				frame_system::Pallet::<T>::remove_item(who);
+		match Self::name_system_reference(who, reason.clone()) {
+			Consumer | Sufficient => {
+				defensive!("system reference has a name");
 			},
-			Sufficient => {
-				d.sufficients = d.sufficients.saturating_sub(1);
-				frame_system::Pallet::<T>::dec_sufficients(who);
+			Evictable => {
+				// Not a provider, so this cannot fail.
+				let _ =
+					frame_system::Pallet::<T>::remove_reference(who, ReferenceReason::<I>::Asset)
+						.defensive();
 			},
-			SufficientItem => {
+			SelfSufficient => {
 				d.sufficients = d.sufficients.saturating_sub(1);
-				frame_system::Pallet::<T>::remove_sufficient_item(who);
+				let _ = frame_system::Pallet::<T>::remove_reference(
+					who,
+					ReferenceReason::<I>::SufficientAsset,
+				)
+				.defensive();
 			},
 			DepositRefunded => {},
 			DepositHeld(_) | DepositFrom(..) if !force => return Keep,
@@ -165,7 +204,9 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 			if amount < details.min_balance {
 				return DepositConsequence::BelowMinimum;
 			}
-			if !details.is_sufficient && !frame_system::Pallet::<T>::can_add_items(who, 1) {
+			if !details.is_sufficient &&
+				!frame_system::Pallet::<T>::can_add_reference(who, ReferenceReason::<I>::Asset)
+			{
 				return DepositConsequence::CannotCreate;
 			}
 			if details.is_sufficient && details.sufficients.checked_add(1).is_none() {
@@ -370,25 +411,6 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 		Ok(())
 	}
 
-	/// Replaces the unnamed system reference of an asset-account by a counted item.
-	pub(super) fn do_name_reference(id: T::AssetId, who: &T::AccountId) -> DispatchResult {
-		Account::<T, I>::try_mutate(&id, who, |maybe_account| {
-			let account = maybe_account.as_mut().ok_or(Error::<T, I>::NoAccount)?;
-			match account.reason {
-				ExistenceReason::Consumer => {
-					account.reason = ExistenceReason::Item;
-					frame_system::Pallet::<T>::name_legacy_item(who)?;
-				},
-				ExistenceReason::Sufficient => {
-					account.reason = ExistenceReason::SufficientItem;
-					frame_system::Pallet::<T>::name_legacy_sufficient_item(who)?;
-				},
-				_ => return Err(Error::<T, I>::NoUnnamedReference.into()),
-			}
-			Ok(())
-		})
-	}
-
 	/// Returns a deposit or a consumer reference, destroying an asset-account.
 	/// Non-zero balance accounts refunded and destroyed only if `allow_burn` is true.
 	pub(super) fn do_refund(id: T::AssetId, who: T::AccountId, allow_burn: bool) -> DispatchResult {
@@ -397,7 +419,7 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 
 		let mut account = Account::<T, I>::get(&id, &who).ok_or(Error::<T, I>::NoDeposit)?;
 		ensure!(
-			matches!(account.reason, Consumer | Item | DepositHeld(..)),
+			matches!(account.reason, Consumer | Evictable | DepositHeld(..)),
 			Error::<T, I>::NoDeposit
 		);
 		let mut details = Asset::<T, I>::get(&id).ok_or(Error::<T, I>::Unknown)?;
