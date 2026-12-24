@@ -34,7 +34,7 @@ use frame_support::{
 	traits::{
 		fungible::{Balanced, Inspect, Mutate},
 		tokens::{Fortitude, Precision, Preservation},
-		OnUnbalanced,
+		Defensive, OnUnbalanced,
 	},
 };
 use sp_runtime::{
@@ -75,9 +75,10 @@ impl<T: Config> EraRewardManager<T> {
 			"Era pots should only be created when DisableMinting is true"
 		);
 		let pot_account = T::RewardPots::pot_account(RewardPot::Era(era, kind));
-		if frame_system::Pallet::<T>::providers(&pot_account) == 0 {
-			frame_system::Pallet::<T>::inc_providers(&pot_account);
-		}
+		// The pot might be older than the names of references.
+		frame_system::Pallet::<T>::name_reference(&pot_account, ReferenceReason::EraPot);
+		let _ = frame_system::Pallet::<T>::add_reference(&pot_account, ReferenceReason::EraPot)
+			.defensive();
 		pot_account
 	}
 

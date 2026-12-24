@@ -50,7 +50,7 @@ fn inspect_trait_reducible_balance_basic_works() {
 fn inspect_trait_reducible_balance_other_provide_works() {
 	ExtBuilder::default().existential_deposit(10).build_and_execute_with(|| {
 		Balances::set_balance(&1, 100);
-		System::inc_providers(&1);
+		System::add_test_provider(&1);
 		assert_eq!(Balances::reducible_balance(&1, Expendable, Polite), 100);
 		assert_eq!(Balances::reducible_balance(&1, Protect, Polite), 100);
 		assert_eq!(Balances::reducible_balance(&1, Preserve, Polite), 90);
@@ -444,7 +444,7 @@ fn burn_held() {
 fn best_effort_release_below_ed_does_not_lose_funds() {
 	ExtBuilder::default().existential_deposit(10).build_and_execute_with(|| {
 		// Another provider lets the free balance drop below ED while funds are held.
-		System::inc_providers(&1);
+		System::add_test_provider(&1);
 		Balances::set_balance(&1, 15);
 		assert_ok!(Balances::hold(&TestId::Foo, &1, 15));
 		assert_ok!(Balances::burn_held(&TestId::Foo, &1, 11, Exact, Polite));
@@ -649,11 +649,11 @@ fn can_hold_entire_balance_when_second_provider() {
 		.build_and_execute_with(|| {
 			<Balances as fungible::Mutate<_>>::set_balance(&1, 100);
 			assert_noop!(Balances::hold(&TestId::Foo, &1, 100), TokenError::FundsUnavailable);
-			System::inc_providers(&1);
+			System::add_test_provider(&1);
 			assert_eq!(System::providers(&1), 2);
 			assert_ok!(Balances::hold(&TestId::Foo, &1, 100));
 			assert_eq!(System::providers(&1), 1);
-			assert_noop!(System::dec_providers(&1), DispatchError::ConsumerRemaining);
+			assert_noop!(System::remove_test_provider(&1), DispatchError::ConsumerRemaining);
 		});
 }
 
@@ -684,7 +684,7 @@ fn sufficients_work_properly_with_reference_counting() {
 				<Balances as fungible::Mutate<_>>::set_balance(&1, 100);
 				// Emulate a sufficient, in reality this could be reached by transferring a
 				// sufficient asset to the account
-				System::inc_sufficients(&1);
+				System::add_test_sufficient(&1);
 				// Spend the same balance multiple times
 				assert_ok!(<Balances as fungible::Mutate<_>>::transfer(&1, &1337, 100, Expendable));
 				assert_eq!(Balances::free_balance(&1), 0);

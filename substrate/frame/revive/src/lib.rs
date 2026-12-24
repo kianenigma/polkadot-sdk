@@ -174,7 +174,10 @@ const LOG_TARGET: &str = "runtime::revive";
 #[frame_support::pallet]
 pub mod pallet {
 	use super::*;
-	use frame_support::{pallet_prelude::*, traits::FindAuthor};
+	use frame_support::{
+		pallet_prelude::*,
+		traits::{AccountReference, FindAuthor, ReferenceKind},
+	};
 	use frame_system::pallet_prelude::*;
 	use sp_core::U256;
 	use sp_runtime::Perbill;
@@ -187,7 +190,7 @@ pub mod pallet {
 	pub struct Pallet<T>(_);
 
 	#[pallet::config(with_default)]
-	pub trait Config: frame_system::Config {
+	pub trait Config: frame_system::Config<RuntimeReferenceReason: From<ReferenceReason>> {
 		/// The time implementation used to supply timestamps to contracts through `seal_now`.
 		type Time: Time<Moment: Into<U256>>;
 
@@ -708,6 +711,22 @@ pub mod pallet {
 		BenchmarkingError = 0xFF,
 	}
 
+	/// The reasons why this pallet references an account.
+	#[pallet::composite_enum]
+	pub enum ReferenceReason {
+		/// The account is a contract, or a precompile that stores something.
+		#[codec(index = 0)]
+		Contract,
+	}
+
+	impl AccountReference for ReferenceReason {
+		fn kind(&self) -> ReferenceKind {
+			match self {
+				Self::Contract => ReferenceKind::Provider,
+			}
+		}
+	}
+
 	/// A reason for the pallet revive placing a hold on funds.
 	#[pallet::composite_enum]
 	pub enum HoldReason {
@@ -1045,9 +1064,12 @@ pub mod pallet {
 							AccountInfo { account_type: info.clone().into(), dust: 0 },
 						);
 						if takes_references {
-							System::<T>::inc_providers(&account_id);
-							let _ = System::<T>::inc_consumers(&account_id).inspect_err(|err| {
-								log::error!(target: LOG_TARGET, "Failed to add a consumer reference to {address:?}: {err:?}");
+							let _ = System::<T>::add_reference(
+								&account_id,
+								ReferenceReason::Contract,
+							)
+							.inspect_err(|err| {
+								log::error!(target: LOG_TARGET, "Failed to reference the account of {address:?}: {err:?}");
 							});
 						}
 
@@ -5146,4 +5168,18 @@ macro_rules! impl_runtime_apis_plus_revive_traits {
 			}
 		}
 	};
+}
+
+/// A contract had an unnamed provider and an unnamed consumer, or only the consumer if it is older.
+impl<T: Config> frame_system::NameReferences<T> for Pallet<T> {
+	type Hints = ();
+
+	fn name_references(who: &T::AccountId, _: &(), naming: &mut frame_system::Naming<T>) {
+		if AccountInfo::<T>::is_contract(&T::AddressMapper::to_address(who)) &&
+			!naming.is_named(ReferenceReason::Contract)
+		{
+			naming.name(ReferenceReason::Contract);
+			naming.forget_consumer();
+		}
+	}
 }

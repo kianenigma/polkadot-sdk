@@ -368,7 +368,7 @@ fn zero_amount_new_delegation_is_a_noop() {
 		assert_eq!(get_agent_ledger(&agent).ledger.total_delegated, 0);
 
 		// exactly one provider reference, from the funded balance: the no-op did not
-		// `inc_providers`. A leak would have taken this to 2.
+		// `add_reference`. A leak would have taken this to 2.
 		assert_eq!(System::providers(&delegator), 1);
 
 		// the account is left in no blocking state, so it can still register as an agent.
@@ -402,7 +402,7 @@ fn zero_amount_migration_is_a_noop() {
 		assert!(!DelegatedStaking::is_delegator(&delegator));
 
 		// exactly one provider reference, from the funded balance: the no-op did not
-		// `inc_providers`. A leak would have taken this to 2.
+		// `add_reference`. A leak would have taken this to 2.
 		assert_eq!(System::providers(&delegator), 1);
 
 		// the destination is left in no blocking state, so it can still register as an agent.

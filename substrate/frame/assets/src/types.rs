@@ -96,10 +96,12 @@ fn ensure_bool_decodes_to_consumer_or_sufficient() {
 /// The reason for an account's existence within an asset class.
 #[derive(Clone, Encode, Decode, Eq, PartialEq, Debug, MaxEncodedLen, TypeInfo)]
 pub enum ExistenceReason<Balance, AccountId> {
-	/// A consumer reference was used to create this account.
+	/// A consumer reference was used to create this account, before references had names. See
+	/// [`frame_system::naming`].
 	#[codec(index = 0)]
 	Consumer,
-	/// The asset class is `sufficient` for account existence.
+	/// The asset class is `sufficient` for account existence. The system reference was placed
+	/// before references had names.
 	#[codec(index = 1)]
 	Sufficient,
 	/// The account holder has placed a deposit to exist within an asset class.
@@ -112,12 +114,24 @@ pub enum ExistenceReason<Balance, AccountId> {
 	/// An account with such a reason might not be referenced in `system`.
 	#[codec(index = 4)]
 	DepositFrom(AccountId, Balance),
+	/// The account in `system` is referenced for `ReferenceReason::Asset`.
+	#[codec(index = 5)]
+	Evictable,
+	/// The asset class is `sufficient` for account existence. The account in `system` is
+	/// referenced for `ReferenceReason::SufficientAsset`.
+	#[codec(index = 6)]
+	SelfSufficient,
 }
 
 impl<Balance, AccountId> ExistenceReason<Balance, AccountId>
 where
 	AccountId: Clone,
 {
+	/// Whether the asset account exists because the asset class is `sufficient`.
+	pub fn is_sufficient(&self) -> bool {
+		matches!(self, Self::Sufficient | Self::SelfSufficient)
+	}
+
 	pub fn take_deposit(&mut self) -> Option<Balance> {
 		if !matches!(self, ExistenceReason::DepositHeld(_)) {
 			return None;

@@ -65,7 +65,7 @@ pub mod pallet {
 		pallet_prelude::{DispatchResult, DispatchResultWithPostInfo, *},
 		traits::{
 			fungible::{Balanced, Credit, Mutate},
-			BuildGenesisConfig, EnsureOrigin, OnUnbalanced,
+			AccountReference, BuildGenesisConfig, EnsureOrigin, OnUnbalanced, ReferenceKind,
 		},
 		PalletId,
 	};
@@ -79,7 +79,7 @@ pub mod pallet {
 	pub struct Pallet<T>(_);
 
 	#[pallet::config]
-	pub trait Config: frame_system::Config {
+	pub trait Config: frame_system::Config<RuntimeReferenceReason: From<ReferenceReason>> {
 		#[allow(deprecated)]
 		type RuntimeEvent: From<Event<Self>> + IsType<<Self as frame_system::Config>::RuntimeEvent>;
 
@@ -532,6 +532,22 @@ pub mod pallet {
 		},
 	}
 
+	/// The reasons why this pallet references an account.
+	#[pallet::composite_enum]
+	pub enum ReferenceReason {
+		/// The pot of this pallet.
+		#[codec(index = 0)]
+		Pot,
+	}
+
+	impl AccountReference for ReferenceReason {
+		fn kind(&self) -> ReferenceKind {
+			match self {
+				Self::Pot => ReferenceKind::SystemOwned { accept_evictable: false },
+			}
+		}
+	}
+
 	#[pallet::error]
 	#[derive(PartialEq)]
 	pub enum Error<T> {
@@ -629,7 +645,11 @@ pub mod pallet {
 	#[pallet::genesis_build]
 	impl<T: Config> BuildGenesisConfig for GenesisConfig<T> {
 		fn build(&self) {
-			frame_system::Pallet::<T>::inc_providers(&Pallet::<T>::account_id());
+			frame_system::Pallet::<T>::add_reference(
+				&Pallet::<T>::account_id(),
+				ReferenceReason::Pot,
+			)
+			.expect("an account can always be provided for; qed");
 		}
 	}
 
@@ -1120,6 +1140,16 @@ pub mod pallet {
 			T::AdminOrigin::ensure_origin_or_root(origin)?;
 			Self::do_swap_leases(id, other)?;
 			Ok(())
+		}
+	}
+}
+
+impl<T: Config> frame_system::NameReferences<T> for Pallet<T> {
+	type Hints = ();
+
+	fn name_references(who: &T::AccountId, _: &(), naming: &mut frame_system::Naming<T>) {
+		if *who == Self::account_id() {
+			naming.name(ReferenceReason::Pot);
 		}
 	}
 }

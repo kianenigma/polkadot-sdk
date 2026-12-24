@@ -139,8 +139,8 @@ fn refund_on_hold(from: &AccountId32, to: &AccountId32, amount: u128) -> Dispatc
 /// the consumer reference of the pallet keep the account alive, and the deposit backend sets up
 /// its balance state. The account holds no native currency.
 fn init_contract(contract: &AccountId32) -> DispatchResult {
-	System::inc_providers(contract);
-	System::inc_consumers(contract)?;
+	System::add_test_provider(contract);
+	System::add_test_consumer(contract)?;
 	<<Test as Config>::Deposit as Deposit<Test>>::init_contract(contract)
 }
 
@@ -478,7 +478,7 @@ fn currency_hold_helpers_require_the_existential_deposit() {
 		// Without a provider reference the account cannot have a hold at all.
 		assert_err!(transfer_and_hold(70), TokenError::CannotCreateHold);
 
-		System::inc_providers(&BOB);
+		System::add_test_provider(&BOB);
 		assert_err!(transfer_and_hold(10), TokenError::CannotCreate);
 		assert_ok!(transfer_and_hold(70));
 		assert_eq!(Balances::balance(&BOB), 0);
@@ -882,7 +882,8 @@ fn commit_and_process_batch(ext: &mut sp_io::TestExternalities, native_keys: u64
 			.saturating_sub(Weights::deletion_queue_per_trie_key(0));
 		let mut meter = WeightMeter::with_limit(
 			Weights::deletion_queue_batch() +
-				per_entry + per_native_key.saturating_mul(native_keys) +
+				per_entry +
+				per_native_key.saturating_mul(native_keys) +
 				per_trie_key.saturating_mul(trie_keys),
 		);
 		ContractInfo::<Test>::process_deletion_queue_batch(&mut meter);

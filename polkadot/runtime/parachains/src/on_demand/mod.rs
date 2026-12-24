@@ -188,6 +188,7 @@ pub enum SpotTrafficCalculationErr {
 pub mod pallet {
 
 	use super::*;
+	use frame_support::traits::{AccountReference, ReferenceKind};
 	use polkadot_primitives::Id as ParaId;
 
 	const STORAGE_VERSION: StorageVersion = StorageVersion::new(2);
@@ -198,7 +199,11 @@ pub mod pallet {
 	pub struct Pallet<T>(_);
 
 	#[pallet::config]
-	pub trait Config: frame_system::Config + configuration::Config + paras::Config {
+	pub trait Config:
+		configuration::Config
+		+ paras::Config
+		+ frame_system::Config<RuntimeReferenceReason: From<ReferenceReason>>
+	{
 		/// The runtime's definition of an event.
 		#[allow(deprecated)]
 		type RuntimeEvent: From<Event<Self>> + IsType<<Self as frame_system::Config>::RuntimeEvent>;
@@ -253,6 +258,22 @@ pub mod pallet {
 		UnexpectedQueueFull { dropped: u32 },
 		/// A batch of on-demand orders from the broker chain has been queued.
 		BatchQueued { batch: Vec<(ParaId, BlockNumberFor<T>)> },
+	}
+
+	/// The reasons why this pallet references an account.
+	#[pallet::composite_enum]
+	pub enum ReferenceReason {
+		/// The pot of this pallet.
+		#[codec(index = 0)]
+		Pot,
+	}
+
+	impl AccountReference for ReferenceReason {
+		fn kind(&self) -> ReferenceKind {
+			match self {
+				Self::Pot => ReferenceKind::SystemOwned { accept_evictable: false },
+			}
+		}
 	}
 
 	#[pallet::error]
@@ -515,9 +536,7 @@ where
 					// Consume the negative imbalance and deposit it into the pallet account. Make
 					// sure the account preserves even without the existential deposit.
 					let pot = Self::account_id();
-					if !System::<T>::account_exists(&pot) {
-						System::<T>::inc_providers(&pot);
-					}
+					System::<T>::add_reference(&pot, ReferenceReason::Pot)?;
 					T::Currency::resolve_creating(&pot, amt);
 				},
 				PaymentType::Credits => {
@@ -747,5 +766,15 @@ where
 	#[cfg(test)]
 	fn get_revenue() -> Vec<BalanceOf<T>> {
 		Revenue::<T>::get().to_vec()
+	}
+}
+
+impl<T: Config> frame_system::NameReferences<T> for Pallet<T> {
+	type Hints = ();
+
+	fn name_references(who: &T::AccountId, _: &(), naming: &mut frame_system::Naming<T>) {
+		if *who == Self::account_id() {
+			naming.name(ReferenceReason::Pot);
+		}
 	}
 }

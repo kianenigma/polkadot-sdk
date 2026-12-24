@@ -43,11 +43,16 @@ type AccountId = u64;
 type AssetId = u32;
 type Balance = u64;
 
+parameter_types! {
+	pub static MaxAssets: u32 = 2;
+}
+
 #[derive_impl(frame_system::config_preludes::TestDefaultConfig)]
 impl frame_system::Config for Test {
 	type Block = Block;
 	type AccountData = pallet_balances::AccountData<u64>;
-	type MaxConsumers = ConstU32<3>;
+	type MaxConsumers = MaxAssets;
+	type ReferenceNaming = (Balances, Assets);
 }
 
 #[derive_impl(pallet_balances::config_preludes::TestDefaultConfig)]

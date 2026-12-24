@@ -368,6 +368,17 @@ impl frame_system::Config for Runtime {
 	type SystemWeightInfo = frame_system::weights::SubstrateWeight<Runtime>;
 	type SS58Prefix = ConstU16<42>;
 	type MaxConsumers = ConstU32<16>;
+	type ReferenceNaming = (
+		Balances,
+		Assets,
+		PoolAssets,
+		Session,
+		Nfts,
+		Uniques,
+		DelegatedStaking,
+		Broker,
+		Revive,
+	);
 	type MultiBlockMigrator = MultiBlockMigrations;
 	type SingleBlockMigrations = Migrations;
 }

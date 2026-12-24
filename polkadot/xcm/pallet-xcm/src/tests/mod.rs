@@ -1176,8 +1176,7 @@ fn claim_trapped_assets(who: AccountId, assets: Assets) -> bool {
 /// Returns how many that is.
 fn fill_trap_account_consumers() -> u32 {
 	use frame_support::traits::Get;
-	// `pallet_assets` always leaves one consumer reference unused.
-	let slots = <<Test as frame_system::Config>::MaxConsumers as Get<u32>>::get() - 1;
+	let slots = <<Test as frame_system::Config>::MaxConsumers as Get<u32>>::get();
 	for index in 0..slots {
 		let id = non_sufficient_asset(1_000 + index as u128, 1, ALICE, 1);
 		trap_assets(ALICE, (id, 1u128).into());

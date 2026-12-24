@@ -99,6 +99,7 @@ pub use extension::{CallInspector, MAX_WRAPPER_DEPTH};
 #[frame::pallet]
 pub mod pallet {
 	use super::*;
+	use frame_support::traits::{AccountReference, ReferenceKind};
 
 	/// A reason for this pallet placing a hold on funds.
 	#[pallet::composite_enum]
@@ -111,6 +112,7 @@ pub mod pallet {
 	pub trait Config:
 		frame_system::Config<
 		RuntimeOrigin: OriginTrait<PalletsOrigin: From<Origin<Self>> + TryInto<Origin<Self>>>,
+		RuntimeReferenceReason: From<ReferenceReason>,
 	>
 	{
 		/// The overarching event type.
@@ -197,6 +199,26 @@ pub mod pallet {
 		/// [`DEFAULT_MAX_TRANSACTION_SIZE`] / [`DEFAULT_MAX_BLOCK_TRANSACTIONS`].
 		#[cfg(feature = "runtime-benchmarks")]
 		type BenchmarkHelper: crate::benchmarking::BenchmarkHelper<Self>;
+	}
+
+	/// The reasons why this pallet references an account.
+	#[pallet::composite_enum]
+	pub enum ReferenceReason {
+		/// The account is authorized to store data, and needs a nonce.
+		#[codec(index = 0)]
+		Authorization,
+		/// The account can authorize others, and needs a nonce.
+		#[codec(index = 1)]
+		Authorizer,
+	}
+
+	impl AccountReference for ReferenceReason {
+		fn kind(&self) -> ReferenceKind {
+			match self {
+				Self::Authorization => ReferenceKind::Provider,
+				Self::Authorizer => ReferenceKind::Provider,
+			}
+		}
 	}
 
 	#[pallet::error]
@@ -675,10 +697,10 @@ pub mod pallet {
 			T::AuthorizerRegistrarOrigin::ensure_origin(origin)?;
 			ensure!(!budget.is_expired(Self::now()), Error::<T>::InvalidValidUntil);
 			let is_new = !AllowedAuthorizers::<T>::contains_key(&who);
-			AllowedAuthorizers::<T>::insert(&who, budget);
 			if is_new {
-				Self::inc_authorizer_providers(&who);
+				Self::add_authorizer_reference(&who);
 			}
+			AllowedAuthorizers::<T>::insert(&who, budget);
 			Self::deposit_event(Event::AuthorizerAdded { who });
 			Ok(())
 		}
@@ -699,10 +721,11 @@ pub mod pallet {
 		#[pallet::weight(T::WeightInfo::remove_authorizer())]
 		pub fn remove_authorizer(origin: OriginFor<T>, who: T::AccountId) -> DispatchResult {
 			T::AuthorizerRegistrarOrigin::ensure_origin(origin)?;
-			// `take` returns the previous value; only emit the event when an entry
+			// Only emit the event when an entry
 			// actually existed so observers don't see phantom "removed" events.
-			if AllowedAuthorizers::<T>::take(&who).is_some() {
-				Self::dec_authorizer_providers(&who);
+			if AllowedAuthorizers::<T>::contains_key(&who) {
+				Self::remove_authorizer_reference(&who);
+				AllowedAuthorizers::<T>::remove(&who);
 				Self::deposit_event(Event::AuthorizerRemoved { who });
 			}
 			Ok(())
@@ -726,8 +749,8 @@ pub mod pallet {
 			let budget =
 				AllowedAuthorizers::<T>::get(&who).ok_or(Error::<T>::AuthorizerNotFound)?;
 			ensure!(budget.is_inactive(Self::now()), Error::<T>::AuthorizerBudgetNotExhausted,);
+			Self::remove_authorizer_reference(&who);
 			AllowedAuthorizers::<T>::remove(&who);
-			Self::dec_authorizer_providers(&who);
 			Self::deposit_event(Event::ExhaustedAuthorizerRemoved { who });
 			Ok(())
 		}
@@ -905,7 +928,7 @@ pub mod pallet {
 					},
 				);
 				if is_new {
-					Pallet::<T>::inc_authorizer_providers(account);
+					Pallet::<T>::add_authorizer_reference(account);
 				}
 			}
 		}
@@ -1131,7 +1154,11 @@ pub mod pallet {
 			match scope {
 				AuthorizationScope::Account(who) => {
 					// Allow nonce storage for transaction replay protection
-					frame_system::Pallet::<T>::inc_providers(who);
+					let _ = frame_system::Pallet::<T>::add_reference(
+						who,
+						ReferenceReason::Authorization,
+					)
+					.defensive();
 				},
 				AuthorizationScope::Preimage(_) => (),
 			}
@@ -1143,11 +1170,14 @@ pub mod pallet {
 					// Cleanup nonce storage. Authorized accounts should be careful to use a short
 					// enough lifetime for their store/renew transactions that they aren't at risk
 					// of replay when the account is next authorized.
-					if let Err(err) = frame_system::Pallet::<T>::dec_providers(who) {
+					if let Err(err) = frame_system::Pallet::<T>::remove_reference(
+						who,
+						ReferenceReason::Authorization,
+					) {
 						tracing::warn!(
 							target: LOG_TARGET,
 							error=?err, ?who,
-							"Failed to decrement provider reference count for authorized account leaking reference"
+							"Failed to remove the reference to an authorized account, which stays"
 						);
 					}
 				},
@@ -1158,15 +1188,18 @@ pub mod pallet {
 		/// Keep `who` alive in System while it's registered in [`AllowedAuthorizers`],
 		/// so a `feeless` authorizer with no balance doesn't get reaped between
 		/// dispatches (which would reset its replay-protection nonce).
-		pub(crate) fn inc_authorizer_providers(who: &T::AccountId) {
-			frame_system::Pallet::<T>::inc_providers(who);
+		pub(crate) fn add_authorizer_reference(who: &T::AccountId) {
+			let _ = frame_system::Pallet::<T>::add_reference(who, ReferenceReason::Authorizer)
+				.defensive();
 		}
 
-		pub(crate) fn dec_authorizer_providers(who: &T::AccountId) {
-			if let Err(err) = frame_system::Pallet::<T>::dec_providers(who) {
+		pub(crate) fn remove_authorizer_reference(who: &T::AccountId) {
+			if let Err(err) =
+				frame_system::Pallet::<T>::remove_reference(who, ReferenceReason::Authorizer)
+			{
 				tracing::warn!(
 					target: LOG_TARGET, error=?err, ?who,
-					"dec_providers failed for allowed authorizer; leaking reference",
+					"Failed to remove the reference to an authorizer, which stays",
 				);
 			}
 		}
@@ -1298,8 +1331,8 @@ pub mod pallet {
 			let authorization =
 				Authorizations::<T>::get(&scope).ok_or(Error::<T>::AuthorizationNotFound)?;
 			ensure!(authorization.expired(Self::now()), Error::<T>::AuthorizationNotExpired);
-			Authorizations::<T>::remove(&scope);
 			Self::authorization_removed(&scope);
+			Authorizations::<T>::remove(&scope);
 			Ok(())
 		}
 
@@ -2177,4 +2210,17 @@ pub fn ensure_weight_sanity<T: Config>(
 	println!("  Mandatory floor (sum):      {mandatory_floor:?}");
 	println!("  Max store txs by weight:    {max_txs_by_weight}");
 	println!("  Max store txs by length:    {}", normal_length / per_tx_size);
+}
+
+impl<T: Config> frame_system::NameReferences<T> for Pallet<T> {
+	type Hints = ();
+
+	fn name_references(who: &T::AccountId, _: &(), naming: &mut frame_system::Naming<T>) {
+		if Authorizations::<T>::contains_key(AuthorizationScope::Account(who.clone())) {
+			naming.name(ReferenceReason::Authorization);
+		}
+		if AllowedAuthorizers::<T>::contains_key(who) {
+			naming.name(ReferenceReason::Authorizer);
+		}
+	}
 }

@@ -2081,7 +2081,7 @@ fn add_remove_authorizer_manages_system_providers() {
 	// `remove_exhausted_authorizer` also dec's.
 	new_test_ext().execute_with(|| {
 		let who = 77u64;
-		let providers_of = |a| frame_system::Account::<Test>::get(a).providers;
+		let providers_of = |a| System::providers(&a);
 		assert_eq!(providers_of(who), 0);
 
 		assert_ok!(TransactionStorage::add_authorizer(
@@ -2108,7 +2108,7 @@ fn add_remove_authorizer_manages_system_providers() {
 
 		// `remove_exhausted_authorizer` path also dec's.
 		AllowedAuthorizers::<Test>::insert(who, test_budget(0, 0));
-		frame_system::Pallet::<Test>::inc_providers(&who);
+		assert_ok!(System::add_reference(&who, crate::ReferenceReason::Authorizer));
 		assert_ok!(TransactionStorage::remove_exhausted_authorizer(RuntimeOrigin::none(), who));
 		assert_eq!(providers_of(who), 0);
 	});

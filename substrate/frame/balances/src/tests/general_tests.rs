@@ -33,7 +33,7 @@ use frame_support::{
 		LockableCurrency, WithdrawReasons,
 	},
 };
-use sp_runtime::DispatchError;
+use sp_runtime::TokenError;
 
 /// There are some accounts that have one consumer ref too few. These accounts are at risk of losing
 /// their held (reserved) balance. They do not just lose it - it is also not accounted for in the
@@ -50,8 +50,15 @@ fn regression_historic_acc_does_not_evaporate_reserve() {
 		ensure_ti_valid();
 
 		assert_ok!(Balances::hold(&TestId::Foo, &alice, 10));
-		// This is the issue of the account:
-		System::dec_consumers(&alice);
+		// This is the issue of the account, which was stored before references had names:
+		frame_system::Account::<Test>::mutate(alice, |account| {
+			account.references =
+				frame_system::StoredReferences::Unnamed(frame_system::UnnamedCounts {
+					consumers: 0, // should be 1 on a good acc
+					providers: 1,
+					sufficients: 0,
+				});
+		});
 
 		assert_eq!(
 			get_test_account(alice),
@@ -63,23 +70,28 @@ fn regression_historic_acc_does_not_evaporate_reserve() {
 					flags: ExtraFlags(1u128 << 127),
 				},
 				nonce: 0,
-				consumers: 0, // should be 1 on a good acc
-				providers: 1,
-				sufficients: 0,
+				references: frame_system::StoredReferences::Unnamed(frame_system::UnnamedCounts {
+					consumers: 0,
+					providers: 1,
+					sufficients: 0,
+				}),
 			}
 		);
 
 		ensure_ti_valid();
 
-		// Reaping the account is prevented by the new logic:
+		// Its references get names as soon as they are needed, so it cannot be reaped:
+		assert_eq!(System::consumers(&alice), 1);
 		assert_noop!(
 			Balances::transfer_allow_death(Some(alice).into(), bob, 90),
-			DispatchError::ConsumerRemaining
+			TokenError::Frozen
 		);
-		assert_noop!(
-			Balances::transfer_all(Some(alice).into(), bob, false),
-			DispatchError::ConsumerRemaining
-		);
+		hypothetically!({
+			assert_ok!(Balances::transfer_all(Some(alice).into(), bob, false));
+			assert_eq!(get_test_account_data(alice).free, 1);
+			assert_eq!(get_test_account_data(alice).reserved, 10);
+			ensure_ti_valid();
+		});
 
 		// normal transfers still work:
 		hypothetically!({
@@ -125,7 +137,7 @@ fn regression_release_hold_below_ed_leaks_issuance() {
 		Balances::set_balance(&alice, 100);
 		TotalIssuance::<Test>::put(100);
 
-		let _ = System::inc_providers(&alice);
+		let _ = System::add_test_provider(&alice);
 		assert_ok!(Balances::hold(&TestId::Foo, &alice, 50));
 
 		// free -> 5 (< ED), kept alive by the reserve.
@@ -150,7 +162,7 @@ fn regression_force_withdraw_dusting_frozen_account_desyncs_freezes() {
 		let alice = 0;
 
 		Balances::set_balance(&alice, 100);
-		let _ = System::inc_providers(&alice); // survives being dusted below ED
+		let _ = System::add_test_provider(&alice); // survives being dusted below ED
 		assert_ok!(Balances::set_freeze(&TestId::Foo, &alice, 30));
 
 		// `Force` ignores the freeze: free drops to 5 (< ED), dusting the account.
@@ -180,7 +192,7 @@ fn regression_transfer_allow_death_dusting_frozen_account_desyncs_freezes() {
 		let (alice, bob) = (0, 1);
 
 		Balances::set_balance(&alice, 100);
-		let _ = System::inc_providers(&alice); // survives being dusted below ED
+		let _ = System::add_test_provider(&alice); // survives being dusted below ED
 		assert_ok!(Balances::set_freeze(&TestId::Foo, &alice, 5));
 
 		// Leaves free = 7: below ED (10) but at/above the freeze (5), so allowed.
@@ -203,7 +215,7 @@ fn regression_thaw_dusting_sub_ed_account_leaks_issuance() {
 		Balances::set_balance(&alice, 100);
 		TotalIssuance::<Test>::put(100);
 		// This provider makes the withdraw below work
-		let _ = System::inc_providers(&alice);
+		let _ = System::add_test_provider(&alice);
 		assert_ok!(Balances::set_freeze(&TestId::Foo, &alice, 30));
 
 		// `Force` slash ignores the freeze: free -> 5 (< ED), kept alive by the freeze.
@@ -233,7 +245,7 @@ fn regression_remove_lock_dusting_sub_ed_account_leaks_issuance() {
 
 		Balances::set_balance(&alice, 100);
 		TotalIssuance::<Test>::put(100);
-		let _ = System::inc_providers(&alice);
+		let _ = System::add_test_provider(&alice);
 		Balances::set_lock(*b"locktest", &alice, 5, WithdrawReasons::all());
 
 		// Leaves free = 7: below ED, but kept alive by the lock.
@@ -284,7 +296,7 @@ fn release_hold_with_zero_free_balance_keeps_frozen() {
 
 		Balances::set_balance(&alice, 1010);
 		TotalIssuance::<Test>::put(1010);
-		let _ = System::inc_providers(&alice);
+		let _ = System::add_test_provider(&alice);
 		Balances::set_lock(*b"locktest", &alice, 1000, WithdrawReasons::all());
 		assert_ok!(Balances::hold(&TestId::Foo, &alice, 1000));
 

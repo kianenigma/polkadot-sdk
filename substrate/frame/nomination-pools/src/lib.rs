@@ -366,6 +366,7 @@ use frame_support::{
 		fungible::{Inspect, InspectFreeze, Mutate, MutateFreeze},
 		tokens::{Fortitude, Preservation},
 		Contains, Defensive, DefensiveOption, DefensiveResult, DefensiveSaturating, Get,
+		ReferenceKind,
 	},
 	DefaultNoBound, PalletError,
 };
@@ -2460,7 +2461,11 @@ pub mod pallet {
 			if stash_killed {
 				// Maybe an extra consumer left on the pool account, if so, remove it.
 				if frame_system::Pallet::<T>::consumers(&pool_account) == 1 {
-					frame_system::Pallet::<T>::dec_consumers(&pool_account);
+					frame_system::Pallet::<T>::remove_unnamed(
+						&pool_account,
+						ReferenceKind::Blocking,
+						1,
+					);
 				}
 
 				// Note: This is not pretty, but we have to do this because of a bug where old pool

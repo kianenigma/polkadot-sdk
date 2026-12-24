@@ -167,7 +167,7 @@ mod tests {
 
 		BasicExternalities::execute_with_storage(&mut t, || {
 			for (ref k, ..) in &keys {
-				frame_system::Pallet::<Test>::inc_providers(k);
+				frame_system::Pallet::<Test>::add_test_provider(k);
 			}
 		});
 

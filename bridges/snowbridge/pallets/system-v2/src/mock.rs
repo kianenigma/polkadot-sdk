@@ -35,7 +35,7 @@ frame_support::construct_runtime!(
 	pub enum Test
 	{
 		System: frame_system,
-		Balances: pallet_balances::{Pallet, Call, Storage, Config<T>, Event<T>},
+		Balances: pallet_balances::{Pallet, Call, Storage, Config<T>, Event<T>, ReferenceReason},
 		XcmOrigin: pallet_xcm_origin::{Pallet, Origin},
 		EthereumSystem: snowbridge_pallet_system,
 		EthereumSystemV2: snowbridge_system_v2,

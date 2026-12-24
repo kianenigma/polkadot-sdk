@@ -176,7 +176,7 @@ fn transfer_all_works_4() {
 fn set_balance_handles_killing_account() {
 	ExtBuilder::default().build_and_execute_with(|| {
 		let _ = Balances::mint_into(&1, 111);
-		assert_ok!(frame_system::Pallet::<Test>::inc_consumers(&1));
+		assert_ok!(frame_system::Pallet::<Test>::add_test_consumer(&1));
 		assert_noop!(
 			Balances::force_set_balance(RuntimeOrigin::root(), 1, 0),
 			DispatchError::ConsumerRemaining,
@@ -201,7 +201,7 @@ fn upgrade_accounts_should_work() {
 		.existential_deposit(1)
 		.monied(true)
 		.build_and_execute_with(|| {
-			System::inc_providers(&7);
+			System::add_test_provider(&7);
 			assert_ok!(<Test as Config>::AccountStore::try_mutate_exists(
 				&7,
 				|a| -> DispatchResult {
@@ -223,6 +223,7 @@ fn upgrade_accounts_should_work() {
 			assert_eq!(System::consumers(&7), 1);
 
 			<Balances as frame_support::traits::ReservableCurrency<_>>::unreserve(&7, 5);
+			assert_ok!(System::remove_test_provider(&7));
 			assert_ok!(<Balances as fungible::Mutate<_>>::transfer(&7, &1, 10, Expendable));
 			assert_eq!(Balances::total_balance(&7), 0);
 			assert_eq!(System::providers(&7), 0);

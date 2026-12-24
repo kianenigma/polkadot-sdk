@@ -880,7 +880,14 @@ fn code_hash_returns_proper_values() {
 		// add alice account info to test case EOA code hash
 		frame_system::Account::<Test>::insert(
 			<Test as Config>::AddressMapper::to_account_id(&ALICE_ADDR),
-			AccountInfo { consumers: 1, providers: 1, ..Default::default() },
+			AccountInfo {
+				references: frame_system::StoredReferences::Unnamed(frame_system::UnnamedCounts {
+					consumers: 1,
+					providers: 1,
+					sufficients: 0,
+				}),
+				..Default::default()
+			},
 		);
 		place_contract(&BOB, bob_code_hash);
 		let origin = Origin::from_account_id(ALICE);

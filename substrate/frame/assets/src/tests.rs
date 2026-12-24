@@ -61,11 +61,8 @@ fn transfer_should_never_burn() {
 		assert_ok!(Assets::mint(RuntimeOrigin::signed(1), 0, 1, 100));
 		assert_eq!(Assets::balance(0, 1), 100);
 
-		while System::inc_consumers(&2).is_ok() {}
-		let _ = System::dec_consumers(&2);
-		let _ = System::dec_consumers(&2);
-		// Exactly one consumer ref remaining.
-		assert_eq!(System::consumers(&2), 1);
+		// Exactly one more asset is possible.
+		MaxAssets::set(1);
 
 		let _ = <Assets as fungibles::Mutate<_>>::transfer(0, &1, &2, 50, Protect);
 		System::assert_has_event(RuntimeEvent::Assets(crate::Event::Transferred {
@@ -2952,4 +2949,109 @@ fn transfer_approved_to_self_charges_the_request() {
 			amount: 95,
 		}));
 	});
+}
+
+mod references {
+	use super::*;
+	use crate::ReferenceReason::*;
+	use frame_support::dispatch::Pays;
+	use frame_system::{StoredReferences, UnnamedCounts};
+
+	fn count(who: u64) -> (u32, u32) {
+		let references = System::references(&who);
+		(references.count(Asset::<()>.into()), references.count(SufficientAsset::<()>.into()))
+	}
+
+	/// Account 2 has the non-sufficient asset 0 and the sufficient asset 1.
+	fn setup() {
+		assert_ok!(Assets::force_create(RuntimeOrigin::root(), 0, 1, false, 1));
+		assert_ok!(Assets::force_create(RuntimeOrigin::root(), 1, 1, true, 1));
+		Balances::make_free_balance_be(&2, 100);
+		assert_ok!(Assets::mint(RuntimeOrigin::signed(1), 0, 2, 100));
+		assert_ok!(Assets::mint(RuntimeOrigin::signed(1), 1, 2, 100));
+		assert_eq!(count(2), (1, 1));
+	}
+
+	/// Store account 2 the way it was done before references had names, with some more consumers.
+	fn make_old(others: u32) {
+		Account::<Test>::mutate(0, 2, |a| a.as_mut().unwrap().reason = ExistenceReason::Consumer);
+		Account::<Test>::mutate(1, 2, |a| a.as_mut().unwrap().reason = ExistenceReason::Sufficient);
+		frame_system::Account::<Test>::mutate(2, |account| {
+			let counts = UnnamedCounts { consumers: 1 + others, providers: 1, sufficients: 1 };
+			account.references = StoredReferences::Unnamed(counts);
+		});
+		assert_eq!(count(2), (0, 0));
+	}
+
+	fn poke(assets: Vec<u32>) -> Pays {
+		let hints = ((), assets.try_into().unwrap());
+		System::poke_account(RuntimeOrigin::signed(3), 2, hints.into())
+			.unwrap()
+			.pays_fee
+	}
+
+	#[test]
+	fn assets_are_only_limited_by_each_other() {
+		build_and_execute(|| {
+			MaxAssets::set(100);
+			Balances::make_free_balance_be(&2, 100);
+			for id in 0..100 {
+				assert_ok!(Assets::force_create(RuntimeOrigin::root(), id, 1, false, 1));
+				assert_ok!(Assets::mint(RuntimeOrigin::signed(1), id, 2, 100));
+			}
+			assert_eq!(count(2), (100, 0));
+
+			// The account can still be used for everything else.
+			assert_ok!(Balances::reserve(&2, 10));
+			Balances::unreserve(&2, 10);
+
+			// Without the assets, the account can be closed.
+			for id in 0..100 {
+				assert_noop!(
+					Balances::transfer_allow_death(RuntimeOrigin::signed(2), 1, 100),
+					TokenError::Frozen
+				);
+				assert_ok!(Assets::refund(RuntimeOrigin::signed(2), id, true));
+			}
+			assert_ok!(Balances::transfer_allow_death(RuntimeOrigin::signed(2), 1, 100));
+			assert!(!System::account_exists(&2));
+		});
+	}
+
+	#[test]
+	fn poke_names_the_hinted_assets() {
+		build_and_execute(|| {
+			setup();
+			let expected = System::references(&2);
+			make_old(0);
+
+			assert_eq!(poke(vec![]), Pays::No);
+			assert_eq!(count(2), (0, 0));
+			// An asset that the account does not have, or that does not exist, is no problem.
+			assert_eq!(poke(vec![0, 0, 999, 12345]), Pays::No);
+			assert_eq!(count(2), (1, 0));
+			assert_eq!(poke(vec![0]), Pays::Yes);
+			assert_eq!(poke(vec![0, 1]), Pays::No);
+			assert_eq!(System::references(&2), expected);
+			assert_eq!((Assets::balance(0, 2), Assets::balance(1, 2)), (100, 100));
+		});
+	}
+
+	#[test]
+	fn reference_without_a_name_is_removed_with_the_asset() {
+		build_and_execute(|| {
+			setup();
+			make_old(1);
+			assert_ok!(Assets::burn(RuntimeOrigin::signed(1), 0, 2, 100));
+			assert_ok!(Assets::burn(RuntimeOrigin::signed(1), 1, 2, 100));
+			assert_eq!(count(2), (0, 0));
+
+			// The unknown one is still there and keeps the account.
+			assert_eq!((System::consumers(&2), System::sufficients(&2)), (1, 0));
+			assert_noop!(
+				Balances::transfer_allow_death(RuntimeOrigin::signed(2), 1, 100),
+				TokenError::Frozen
+			);
+		});
+	}
 }

@@ -24,6 +24,7 @@ cfg-if = { workspace = true }
 codec = { features = ["derive"], workspace = true }
 docify = { workspace = true }
 frame-support = { workspace = true }
+impl-trait-for-tuples = { workspace = true }
 log = { workspace = true }
 scale-info = { features = ["derive", "serde"], workspace = true }
 serde = { features = ["alloc", "derive"], workspace = true }

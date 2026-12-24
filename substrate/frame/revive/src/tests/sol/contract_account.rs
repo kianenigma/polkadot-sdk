@@ -320,9 +320,9 @@ fn deployer_with_native_currency_pays_the_account_deposit(fixture_type: FixtureT
 
 		assert_eq!(
 			refs(&account),
-			Refs { providers: 1, consumers: 2, sufficients: 1 },
-			"the pallet provides for the account and consumes it, the deposit on hold consumes it \
-			 and the PGAS ED of the account is a sufficient reference",
+			Refs { providers: 1, consumers: 1, sufficients: 1 },
+			"the pallet provides for the account, the deposit on hold relies on it, and the PGAS \
+			 ED of the account is a sufficient reference",
 		);
 		assert_eq!(Balances::free_balance(&account), 0, "the account holds no ED");
 		assert!(!ed_transferred(&ALICE, &account), "the origin pays no ED");
@@ -376,7 +376,7 @@ fn pgas_deployer_needs_no_native_currency(fixture_type: FixtureType, nested: boo
 		let account = account_of(&addr);
 
 		assert_eq!(Balances::total_balance(&account), 0, "no native balance on the account");
-		assert_eq!(refs(&account), Refs { providers: 1, consumers: 1, sufficients: 1 });
+		assert_eq!(refs(&account), Refs { providers: 1, consumers: 0, sufficients: 1 });
 		assert_eq!(Balances::total_balance(&BOB), 0, "BOB still holds no native currency");
 
 		let held = pgas_storage_deposit_held(&account);
@@ -425,7 +425,7 @@ fn deployer_with_both_currencies_pays_the_deposits_in_pgas(fixture_type: Fixture
 
 		assert_eq!(Balances::total_balance(&account), 0);
 		assert_eq!(storage_deposit_held(&account), 0, "no native storage deposit");
-		assert_eq!(refs(&account), Refs { providers: 1, consumers: 1, sufficients: 1 });
+		assert_eq!(refs(&account), Refs { providers: 1, consumers: 0, sufficients: 1 });
 		let held = pgas_storage_deposit_held(&account);
 		assert_eq!(held, contract_base_deposit(&output.addr), "the account deposit is held");
 		assert_eq!(get_balance(&BOB), 1_000, "BOB pays no native currency");
@@ -473,7 +473,7 @@ fn value_sent_to_a_contract_without_native_balance_charges_the_ed_to_the_origin(
 		assert!(ed_transferred(&ALICE, &account), "the ED comes from the origin");
 		assert_eq!(
 			refs(&account),
-			Refs { providers: 2, consumers: 1, sufficients: 1 },
+			Refs { providers: 2, consumers: 0, sufficients: 1 },
 			"the free balance now provides for the account as well",
 		);
 		let paid =
@@ -521,7 +521,7 @@ fn value_is_refused_if_the_origin_cannot_pay_the_ed(fixture_type: FixtureType) {
 		assert_eq!(Balances::total_balance(&account), 0);
 		assert_eq!(get_balance(&factory_account), factory_before);
 		assert_eq!(pgas(&BOB), pgas_before);
-		assert_eq!(refs(&account), Refs { providers: 1, consumers: 1, sufficients: 1 });
+		assert_eq!(refs(&account), Refs { providers: 1, consumers: 0, sufficients: 1 });
 		assert_eq!(issuance(), issuance_before);
 	});
 }
@@ -544,7 +544,7 @@ fn balances_transfer_of_the_ed_funds_the_account(fixture_type: FixtureType) {
 		assert_noop!(transfer(ED - 1), TokenError::BelowMinimum);
 		assert_ok!(transfer(ED));
 		assert_eq!(Balances::free_balance(&account), ED);
-		assert_eq!(refs(&account), Refs { providers: 2, consumers: 1, sufficients: 1 });
+		assert_eq!(refs(&account), Refs { providers: 2, consumers: 0, sufficients: 1 });
 		assert_eq!(evm_balance(&addr), 0, "the ED is not a balance the contract can spend");
 
 		let alice_before = get_balance(&ALICE);
@@ -596,7 +596,7 @@ fn native_deposit_is_held_on_a_contract_without_native_balance(
 		assert_eq!(NativeDepositOf::<Test>::get(&account, &CHARLIE), charge);
 		assert_eq!(
 			refs(&account),
-			Refs { providers: 1, consumers: 2, sufficients: 1 },
+			Refs { providers: 1, consumers: 1, sufficients: 1 },
 			"the hold and the pallet consume the account, and only the pallet provides for it",
 		);
 		let paid = (funds_before.0 - funds().0, funds_before.1 - funds().1);
@@ -606,7 +606,7 @@ fn native_deposit_is_held_on_a_contract_without_native_balance(
 
 		assert_eq!(funds(), funds_before, "the whole deposit is refunded");
 		assert_eq!(Balances::total_balance(&account), 0);
-		assert_eq!(refs(&account), Refs { providers: 1, consumers: 1, sufficients: 1 });
+		assert_eq!(refs(&account), Refs { providers: 1, consumers: 0, sufficients: 1 });
 		assert_eq!(Balances::total_balance(&pallet_account), pallet_before);
 		assert_eq!(issuance(), issuance_before);
 	});
@@ -793,7 +793,7 @@ fn nested_instantiations_charge_the_origin(fixture_type: FixtureType) {
 			assert!(!ed_transferred(&ALICE, &account), "the origin pays no ED");
 			assert_eq!(Balances::free_balance(&account), 0);
 			assert_eq!(storage_deposit_held(&account), contract_base_deposit(child));
-			assert_eq!(refs(&account), Refs { providers: 1, consumers: 2, sufficients: 1 });
+			assert_eq!(refs(&account), Refs { providers: 1, consumers: 1, sufficients: 1 });
 			deposits += storage_deposit_held(&account);
 		}
 		assert_eq!(
@@ -1051,7 +1051,7 @@ fn account_that_only_holds_another_asset_can_host_a_contract(fixture_type: Fixtu
 			assert_eq!(Balances::total_balance(&account), 0);
 			assert_eq!(alice(), alice_before, "the origin gets everything back");
 		} else {
-			assert_eq!(refs(&account), Refs { providers: 1, consumers: 2, sufficients: 1 });
+			assert_eq!(refs(&account), Refs { providers: 1, consumers: 1, sufficients: 1 });
 			assert_eq!(Balances::free_balance(&account), 0);
 			assert_eq!(alice_before - alice(), storage_deposit_held(&account));
 		}
@@ -1450,7 +1450,7 @@ fn selfdestruct_of_an_older_contract_ignores_what_depends_on_its_account(
 		let output = builder::bare_call(addr).data(forward.abi_encode()).build_and_unwrap_result();
 		assert!(!output.did_revert());
 		let refs_before = refs(&account);
-		assert_eq!(refs_before, Refs { providers: 1, consumers: 2, sufficients: 1 });
+		assert_eq!(refs_before, Refs { providers: 1, consumers: 1, sufficients: 1 });
 		let django_before = get_balance(&DJANGO);
 
 		let die = AccountHolder::dieCall { beneficiary: DJANGO_ADDR.0.into() };
@@ -2212,7 +2212,7 @@ fn first_call_with_value_gives_a_precompile_the_references_of_a_contract(
 		assert!(get_contract_checked(&precompile).is_some(), "the pre-compile has a contract info");
 		assert_eq!(
 			refs(&account),
-			Refs { providers: 2, consumers: 1, sufficients: 0 },
+			Refs { providers: 2, consumers: 0, sufficients: 0 },
 			"the pallet and the free balance provide for the account, the pallet consumes it",
 		);
 		assert_eq!(evm_balance(&precompile), VALUE);
@@ -2239,7 +2239,7 @@ fn value_call_into_a_precompile_held_by_sufficients_pays_one_ed(
 			deploy_factory(fixture_type, 1_000);
 		let precompile = H160(WithInfo::<Test>::MATCHER.base_address());
 		let account = account_of(&precompile);
-		System::inc_sufficients(&account);
+		System::add_test_sufficient(&account);
 		let refs_before = Refs { providers: 0, consumers: 0, sufficients: 1 };
 		assert_eq!(refs(&account), refs_before);
 		let issuance_before = issuance();
@@ -2262,7 +2262,7 @@ fn value_call_into_a_precompile_held_by_sufficients_pays_one_ed(
 			assert_eq!(alice_before - get_balance(&ALICE), ED, "the origin paid one ED");
 			assert_eq!(result.storage_deposit, StorageDeposit::Charge(ED));
 			assert_eq!(factory_before - get_balance(&factory_account), VALUE);
-			assert_eq!(refs(&account), Refs { providers: 2, consumers: 1, sufficients: 1 });
+			assert_eq!(refs(&account), Refs { providers: 2, consumers: 0, sufficients: 1 });
 		} else {
 			assert_eq!(Balances::total_balance(&account), 0);
 			assert_eq!(get_balance(&ALICE), alice_before, "the origin paid nothing");
@@ -2310,7 +2310,7 @@ fn ed_moved_out_through_another_pallet_leaves_the_account_deposit_on_hold(
 		assert_eq!(get_balance(&DJANGO) - django_before, ED + VALUE);
 		assert_eq!(Balances::free_balance(&account), 0);
 		assert_eq!(storage_deposit_held(&account), held, "the account deposit stays on hold");
-		assert_eq!(refs(&account), Refs { providers: 1, consumers: 2, sufficients: 1 });
+		assert_eq!(refs(&account), Refs { providers: 1, consumers: 1, sufficients: 1 });
 		assert!(get_contract_checked(&addr).is_some());
 
 		let alice_before = get_balance(&ALICE);
@@ -2340,8 +2340,14 @@ fn contract_from_before_v6_keeps_working(fixture_type: FixtureType) {
 			.build_and_unwrap_contract();
 		assert_ok!(Balances::mint_into(&account, ED));
 		Balances::deactivate(ED);
-		assert_ok!(System::dec_providers(&account));
-		assert_eq!(refs(&account), Refs { providers: 1, consumers: 2, sufficients: 1 });
+		// The references had no names, and the contract had a consumer reference only.
+		frame_system::Account::<Test>::mutate(&account, |info| {
+			info.references = frame_system::StoredReferences::Unnamed(frame_system::UnnamedCounts {
+				consumers: 2,
+				providers: 1,
+				sufficients: 1,
+			})
+		});
 		let issuance_before = issuance();
 
 		StorageVersion::new(5).put::<Pallet<Test>>();
@@ -2353,7 +2359,7 @@ fn contract_from_before_v6_keeps_working(fixture_type: FixtureType) {
 		}
 		assert_eq!(Pallet::<Test>::on_chain_storage_version(), 6);
 		let refs_after = refs(&account);
-		assert_eq!(refs_after, Refs { providers: 2, consumers: 2, sufficients: 1 });
+		assert_eq!(refs_after, Refs { providers: 2, consumers: 1, sufficients: 1 });
 		assert_eq!(Balances::free_balance(&account), ED, "the ED stays");
 		assert_eq!(issuance(), issuance_before);
 
@@ -2412,7 +2418,7 @@ fn root_pays_the_ed_from_the_pallet_account_if_it_can(fixture_type: FixtureType)
 		let account = account_of(&child);
 		assert_eq!(Balances::total_balance(&account), 0);
 		assert_eq!(pgas_storage_deposit_held(&account), 0, "Root pays no deposit");
-		assert_eq!(refs(&account), Refs { providers: 1, consumers: 1, sufficients: 1 });
+		assert_eq!(refs(&account), Refs { providers: 1, consumers: 0, sufficients: 1 });
 		assert_nested_creation_refused(
 			fixture_type,
 			create_as_root(VALUE).result,
@@ -2768,7 +2774,7 @@ fn value_call_without_weight_for_paying_the_ed_pays_nothing(fixture_type: Fixtur
 		assert_eq!(get_balance(&ALICE), alice_before, "the origin pays nothing");
 		assert_eq!(Balances::total_balance(&account), 0);
 		assert!(!ed_transferred(&ALICE, &account));
-		assert_eq!(refs(&account), Refs { providers: 1, consumers: 1, sufficients: 1 });
+		assert_eq!(refs(&account), Refs { providers: 1, consumers: 0, sufficients: 1 });
 		assert_eq!(issuance(), issuance_before);
 
 		fund();
@@ -2926,7 +2932,7 @@ fn ethereum_value_call_without_weight_for_paying_the_ed_pays_nothing(fixture_typ
 		assert_eq!(<Test as Config>::FeeInfo::remaining_txfee(), txfee_before);
 		assert_eq!(get_balance(&ALICE), alice_before, "the origin pays nothing");
 		assert_eq!(Balances::total_balance(&account), 0);
-		assert_eq!(refs(&account), Refs { providers: 1, consumers: 1, sufficients: 1 });
+		assert_eq!(refs(&account), Refs { providers: 1, consumers: 0, sufficients: 1 });
 		assert_eq!(issuance(), issuance_before);
 
 		fund();
@@ -3192,7 +3198,7 @@ fn free_balance_of_a_contract_account_can_be_held_entirely(fixture_type: Fixture
 
 		assert_eq!(Balances::free_balance(&account), 0);
 		assert_eq!(evm_balance(&addr), 0);
-		assert_eq!(refs(&account), Refs { providers: 1, consumers: 2, sufficients: 1 });
+		assert_eq!(refs(&account), Refs { providers: 1, consumers: 1, sufficients: 1 });
 		assert!(get_contract_checked(&addr).is_some());
 	});
 }

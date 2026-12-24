@@ -16,7 +16,10 @@
 // limitations under the License.
 
 use crate::{self as frame_system, *};
-use frame_support::{derive_impl, parameter_types};
+use frame_support::{
+	derive_impl, parameter_types,
+	traits::{ReferenceKind, VariantCount},
+};
 use sp_runtime::{type_with_default::TypeWithDefault, BuildStorage, Perbill};
 
 type Block = mocking::MockBlock<Test>;
@@ -83,6 +86,98 @@ impl OnKilledAccount<u64> for RecordKilled {
 	}
 }
 
+/// Like the `RuntimeReferenceReason` of a runtime with a few more pallets.
+#[derive(
+	Copy,
+	Clone,
+	Eq,
+	PartialEq,
+	Debug,
+	Encode,
+	Decode,
+	DecodeWithMemTracking,
+	TypeInfo,
+	MaxEncodedLen,
+)]
+pub enum TestReason {
+	#[codec(index = 0)]
+	System(ReferenceReason),
+	#[codec(index = 1)]
+	Balance,
+	#[codec(index = 2)]
+	Delegation,
+	#[codec(index = 3)]
+	Keys,
+	#[codec(index = 4)]
+	Asset,
+	#[codec(index = 5)]
+	SufficientAsset,
+	#[codec(index = 6)]
+	Pot,
+	#[codec(index = 7)]
+	OpenPot,
+}
+
+impl From<ReferenceReason> for TestReason {
+	fn from(reason: ReferenceReason) -> Self {
+		Self::System(reason)
+	}
+}
+
+impl VariantCount for TestReason {
+	const VARIANT_COUNT: u32 = 10;
+}
+
+impl AccountReference for TestReason {
+	fn kind(&self) -> ReferenceKind {
+		match self {
+			Self::System(reason) => reason.kind(),
+			Self::Balance | Self::Delegation => ReferenceKind::Provider,
+			Self::Keys => ReferenceKind::Blocking,
+			Self::Asset => ReferenceKind::Evictable,
+			Self::SufficientAsset => ReferenceKind::Sufficient,
+			Self::Pot => ReferenceKind::SystemOwned { accept_evictable: false },
+			Self::OpenPot => ReferenceKind::SystemOwned { accept_evictable: true },
+		}
+	}
+}
+
+parameter_types! {
+	/// What the pallets know about their references.
+	pub static HasBalance: bool = false;
+	pub static HasKeys: bool = false;
+	/// The assets of the account, and whether their reference has a name.
+	pub static AssetNames: Vec<bool> = vec![];
+}
+
+pub struct NameBalanceAndKeys;
+impl NameReferences<Test> for NameBalanceAndKeys {
+	type Hints = ();
+	fn name_references(_: &u64, _: &(), naming: &mut Naming<Test>) {
+		if HasBalance::get() {
+			naming.name(TestReason::Balance);
+		}
+		if HasKeys::get() {
+			naming.name(TestReason::Keys);
+		}
+	}
+}
+
+pub struct NameAssets;
+impl NameReferences<Test> for NameAssets {
+	type Hints = frame_support::BoundedVec<u32, frame_support::traits::ConstU32<8>>;
+	fn name_references(_: &u64, assets: &Self::Hints, naming: &mut Naming<Test>) {
+		AssetNames::mutate(|names| {
+			for asset in assets {
+				if let Some(named @ false) = names.get_mut(*asset as usize) {
+					*named = true;
+					naming.name(TestReason::Asset);
+				}
+			}
+		});
+	}
+}
+
 #[derive(Debug, TypeInfo)]
 pub struct DefaultNonceProvider;
 impl Get<u64> for DefaultNonceProvider {
@@ -106,6 +201,8 @@ impl Config for Test {
 	type Version = Version;
 	type AccountData = u32;
 	type OnKilledAccount = RecordKilled;
+	type RuntimeReferenceReason = TestReason;
+	type ReferenceNaming = (NameBalanceAndKeys, NameAssets);
 	type MultiBlockMigrator = MockedMigrator;
 	type Nonce = TypeWithDefault<u64, DefaultNonceProvider>;
 }

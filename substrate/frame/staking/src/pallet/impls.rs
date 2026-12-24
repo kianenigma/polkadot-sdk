@@ -28,8 +28,8 @@ use frame_support::{
 	pallet_prelude::*,
 	traits::{
 		Defensive, DefensiveSaturating, EstimateNextNewSession, Get, Imbalance,
-		InspectLockableCurrency, Len, LockableCurrency, OnUnbalanced, RewardsReporter, TryCollect,
-		UnixTime,
+		InspectLockableCurrency, Len, LockableCurrency, OnUnbalanced, ReferenceKind,
+		RewardsReporter, TryCollect, UnixTime,
 	},
 	weights::Weight,
 };
@@ -1169,7 +1169,7 @@ impl<T: Config> Pallet<T> {
 		T::OldCurrency::remove_lock(STAKING_ID, &stash);
 
 		// Get rid of the extra consumer we used to have with OldCurrency.
-		frame_system::Pallet::<T>::dec_consumers(&stash);
+		frame_system::Pallet::<T>::remove_unnamed(&stash, ReferenceKind::Blocking, 1);
 
 		let Ok(ledger) = Self::ledger(Stash(stash.clone())) else {
 			// User is no longer bonded. Removing the lock is enough.
@@ -1218,9 +1218,7 @@ impl<T: Config> Pallet<T> {
 		ensure!(consumer_count <= 2, Error::<T>::BadState);
 
 		// get rid of the consumers
-		for _ in 0..consumer_count {
-			frame_system::Pallet::<T>::dec_consumers(&stash);
-		}
+		frame_system::Pallet::<T>::remove_unnamed(&stash, ReferenceKind::Blocking, consumer_count);
 
 		// get the current count of providers
 		let actual_providers = frame_system::Pallet::<T>::providers(stash);
@@ -1241,7 +1239,8 @@ impl<T: Config> Pallet<T> {
 		// if actual provider is less than expected, it is already migrated.
 		ensure!(actual_providers == expected_providers, Error::<T>::AlreadyMigrated);
 
-		frame_system::Pallet::<T>::dec_providers(&stash)?;
+		let removed = frame_system::Pallet::<T>::remove_unnamed(&stash, ReferenceKind::Provider, 1);
+		ensure!(removed == 1, Error::<T>::BadState);
 
 		Ok(())
 	}

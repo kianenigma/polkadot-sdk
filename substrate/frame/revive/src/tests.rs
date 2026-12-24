@@ -440,6 +440,7 @@ impl frame_system::Config for Test {
 	type AccountId = AccountId32;
 	type Lookup = IdentityLookup<Self::AccountId>;
 	type AccountData = pallet_balances::AccountData<u128>;
+	type ReferenceNaming = (Balances, Contracts);
 	type OnNewAccount = crate::AutoMapper<Test>;
 	type OnKilledAccount = crate::AutoMapper<Test>;
 	type MultiBlockMigrator = OngoingMigration;
@@ -919,8 +920,8 @@ fn ext_builder_with_genesis_config_works() {
 			assert!(System::account_exists(&account));
 			assert_eq!(
 				(System::providers(&account), System::consumers(&account)),
-				(2, 1),
-				"the balance and the pallet provide, the pallet consumes, once per address",
+				(2, 0),
+				"the balance and the pallet provide, once per address",
 			);
 
 			assert_eq!(

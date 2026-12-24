@@ -39,7 +39,7 @@ fn reentrant_dust_handler_hold_is_not_overwritten() {
 		.build_and_execute_with(|| {
 			Balances::set_balance(&alice, 100);
 			TotalIssuance::<Test>::put(100);
-			let _ = System::inc_providers(&alice);
+			let _ = System::add_test_provider(&alice);
 			assert_ok!(Balances::hold(&TestId::Foo, &alice, 50));
 			assert_ok!(Balances::transfer_allow_death(RuntimeOrigin::signed(alice), 2, 45));
 
@@ -60,7 +60,7 @@ fn reentrant_dust_handler_freeze_is_not_overwritten() {
 		.build_and_execute_with(|| {
 			Balances::set_balance(&alice, 100);
 			TotalIssuance::<Test>::put(100);
-			let _ = System::inc_providers(&alice);
+			let _ = System::add_test_provider(&alice);
 			assert_ok!(Balances::set_freeze(&TestId::Foo, &alice, 30));
 
 			let credit =
@@ -84,7 +84,7 @@ fn reentrant_dust_handler_lock_is_not_overwritten() {
 		.build_and_execute_with(|| {
 			Balances::set_balance(&alice, 100);
 			TotalIssuance::<Test>::put(100);
-			let _ = System::inc_providers(&alice);
+			let _ = System::add_test_provider(&alice);
 			Balances::set_lock(OUTER_LOCK_ID, &alice, 5, WithdrawReasons::all());
 			assert_ok!(Balances::transfer_allow_death(RuntimeOrigin::signed(alice), 2, 93));
 

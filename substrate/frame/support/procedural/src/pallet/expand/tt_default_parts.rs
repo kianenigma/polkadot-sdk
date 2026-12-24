@@ -77,6 +77,12 @@ pub fn expand_tt_default_parts(def: &mut Def) -> proc_macro2::TokenStream {
 		.any(|c| matches!(c.composite_keyword, CompositeKeyword::LockId(_)))
 		.then_some(quote::quote!(LockId,));
 
+	let reference_reason_part = def
+		.composites
+		.iter()
+		.any(|c| matches!(c.composite_keyword, CompositeKeyword::ReferenceReason(_)))
+		.then_some(quote::quote!(ReferenceReason,));
+
 	let slash_reason_part = def
 		.composites
 		.iter()
@@ -129,6 +135,12 @@ pub fn expand_tt_default_parts(def: &mut Def) -> proc_macro2::TokenStream {
 		.any(|c| matches!(c.composite_keyword, CompositeKeyword::LockId(_)))
 		.then_some(quote::quote!(+ LockId));
 
+	let reference_reason_part_v2 = def
+		.composites
+		.iter()
+		.any(|c| matches!(c.composite_keyword, CompositeKeyword::ReferenceReason(_)))
+		.then_some(quote::quote!(+ ReferenceReason));
+
 	let slash_reason_part_v2 = def
 		.composites
 		.iter()
@@ -156,7 +168,7 @@ pub fn expand_tt_default_parts(def: &mut Def) -> proc_macro2::TokenStream {
 						expanded::{
 							Pallet, #call_part #storage_part #event_part #error_part #origin_part #config_part
 							#inherent_part #validate_unsigned_part #freeze_reason_part #task_part
-							#hold_reason_part #lock_id_part #slash_reason_part
+							#hold_reason_part #lock_id_part #reference_reason_part #slash_reason_part
 						}
 					}]
 				}
@@ -205,7 +217,8 @@ pub fn expand_tt_default_parts(def: &mut Def) -> proc_macro2::TokenStream {
 					tokens = [{
 						+ Pallet #call_part_v2 #storage_part_v2 #event_part_v2 #error_part_v2 #origin_part_v2 #config_part_v2
 						#inherent_part_v2 #validate_unsigned_part_v2 #freeze_reason_part_v2 #task_part_v2
-						#hold_reason_part_v2 #lock_id_part_v2 #slash_reason_part_v2
+						#hold_reason_part_v2 #lock_id_part_v2 #reference_reason_part_v2
+						#slash_reason_part_v2
 					}]
 				}
 			};

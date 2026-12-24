@@ -67,9 +67,9 @@ fn keys_cleared_on_kill() {
 		let id = DUMMY;
 		assert_eq!(Session::key_owner(id, UintAuthorityId(1).get_raw(id)), Some(1));
 
-		assert!(System::is_provider_required(&1));
+		assert!(System::consumers(&1) > 0);
 		assert_ok!(Session::purge_keys(RuntimeOrigin::signed(1)));
-		assert!(!System::is_provider_required(&1));
+		assert_eq!(System::consumers(&1), 0);
 
 		assert_eq!(Session::load_keys(&1), None);
 		assert_eq!(Session::key_owner(id, UintAuthorityId(1).get_raw(id)), None);
@@ -514,7 +514,7 @@ fn set_keys_should_fail_with_insufficient_funds() {
 		// Account 999 is mocked to have KeyDeposit -1
 		let account_id = 999;
 		let keys = MockSessionKeys { dummy: UintAuthorityId(account_id).into() };
-		frame_system::Pallet::<Test>::inc_providers(&account_id);
+		frame_system::Pallet::<Test>::add_test_provider(&account_id);
 		// Make sure we have a validator ID
 		ValidatorAccounts::mutate(|m| {
 			m.insert(account_id, account_id);
@@ -573,7 +573,7 @@ fn purge_keys_should_unhold_funds() {
 		});
 
 		// Ensure system providers are properly set for the test account
-		frame_system::Pallet::<Test>::inc_providers(&account_id);
+		frame_system::Pallet::<Test>::add_test_provider(&account_id);
 
 		// First set the keys to reserve the deposit
 		let res = Session::set_keys(
@@ -634,7 +634,7 @@ mod externally_set_keys_tracking {
 	const ACCOUNT: u64 = 1000;
 
 	fn setup_account() {
-		frame_system::Pallet::<Test>::inc_providers(&ACCOUNT);
+		frame_system::Pallet::<Test>::add_test_provider(&ACCOUNT);
 		ValidatorAccounts::mutate(|m| {
 			m.insert(ACCOUNT, ACCOUNT);
 		});
@@ -660,7 +660,7 @@ mod externally_set_keys_tracking {
 
 	fn assert_local_state(consumers_before: u32) {
 		assert!(!ExternallySetKeys::<Test>::contains_key(&ACCOUNT));
-		// +1 from session's inc_consumers, +1 from pallet-balances hold.
+		// +1 from the session keys, +1 from pallet-balances hold.
 		assert_eq!(System::consumers(&ACCOUNT), consumers_before + 2);
 		assert_eq!(session_hold(ACCOUNT), KeyDeposit::get());
 	}
@@ -763,74 +763,89 @@ mod externally_set_keys_tracking {
 		});
 	}
 
-	#[test]
-	fn key_rotation_succeeds_at_max_consumers() {
-		new_test_ext().execute_with(|| {
-			// Given: an account with existing locally-managed session keys.
-			setup_account();
-			set_local(ACCOUNT);
+	const FRESH_ACCOUNT: u64 = 2000;
 
-			// Saturate the consumer count so `can_inc_consumer` returns false.
-			while frame_system::Pallet::<Test>::can_inc_consumer(&ACCOUNT) {
-				frame_system::Pallet::<Test>::inc_consumers(&ACCOUNT).unwrap();
-			}
-			assert!(
-				!frame_system::Pallet::<Test>::can_inc_consumer(&ACCOUNT),
-				"pre-condition: consumer slots exhausted"
-			);
-
-			// When: the validator rotates keys (not a first-time registration).
-			let new_key = ACCOUNT + 1;
-			let keys = UintAuthorityId(new_key).into();
-			let proof = create_set_keys_proof(ACCOUNT, &UintAuthorityId(new_key));
-
-			// Then: the rotation succeeds because it does not need a new consumer ref.
-			assert_ok!(Session::set_keys(RuntimeOrigin::signed(ACCOUNT), keys, proof));
+	fn set_fresh() -> DispatchResult {
+		ValidatorAccounts::mutate(|m| {
+			m.insert(FRESH_ACCOUNT, FRESH_ACCOUNT);
 		});
+		let keys = UintAuthorityId(FRESH_ACCOUNT).into();
+		let proof = create_set_keys_proof(FRESH_ACCOUNT, &UintAuthorityId(FRESH_ACCOUNT));
+		Session::set_keys(RuntimeOrigin::signed(FRESH_ACCOUNT), keys, proof)
 	}
 
 	#[test]
-	fn first_registration_fails_at_max_consumers() {
+	fn registration_requires_an_account() {
 		new_test_ext().execute_with(|| {
-			// Given: a fresh account with no session keys and exhausted consumer slots.
-			const FRESH_ACCOUNT: u64 = 2000;
-			frame_system::Pallet::<Test>::inc_providers(&FRESH_ACCOUNT);
-			ValidatorAccounts::mutate(|m| {
-				m.insert(FRESH_ACCOUNT, FRESH_ACCOUNT);
+			assert_noop!(set_fresh(), Error::<Test>::NoAccount);
+			Balances::mint_into(&FRESH_ACCOUNT, KeyDeposit::get() * 2).unwrap();
+			assert_ok!(set_fresh());
+			assert!(System::has_reference(&FRESH_ACCOUNT, ReferenceReason::Keys));
+		});
+	}
+
+	mod naming {
+		use super::*;
+		use frame_system::{StoredReferences, UnnamedCounts};
+
+		/// Store the account the way it was done before references had names.
+		fn make_old(consumers: u32) {
+			frame_system::Account::<Test>::mutate(ACCOUNT, |account| {
+				let counts = UnnamedCounts { consumers, providers: 2, sufficients: 0 };
+				account.references = StoredReferences::Unnamed(counts);
 			});
-			while frame_system::Pallet::<Test>::can_inc_consumer(&FRESH_ACCOUNT) {
-				frame_system::Pallet::<Test>::inc_consumers(&FRESH_ACCOUNT).unwrap();
-			}
+		}
 
-			// When/Then: first-time registration is rejected.
-			let keys = UintAuthorityId(FRESH_ACCOUNT).into();
-			let proof = create_set_keys_proof(FRESH_ACCOUNT, &UintAuthorityId(FRESH_ACCOUNT));
-			assert_noop!(
-				Session::set_keys(RuntimeOrigin::signed(FRESH_ACCOUNT), keys, proof),
-				Error::<Test>::NoAccount,
-			);
-		});
-	}
+		fn has_name() -> bool {
+			System::has_reference(&ACCOUNT, ReferenceReason::Keys)
+		}
 
-	#[test]
-	fn external_to_local_transition_fails_at_max_consumers() {
-		new_test_ext().execute_with(|| {
-			// Given: an account with externally-set keys and exhausted consumer slots.
-			setup_account();
-			set_remote(ACCOUNT);
-			while frame_system::Pallet::<Test>::can_inc_consumer(&ACCOUNT) {
-				frame_system::Pallet::<Test>::inc_consumers(&ACCOUNT).unwrap();
-			}
+		#[test]
+		fn deposit_proves_the_registration() {
+			new_test_ext().execute_with(|| {
+				setup_account();
+				set_local(ACCOUNT);
+				assert!(session_hold(ACCOUNT) > 0);
+				make_old(2);
+				assert!(has_name());
+				assert_eq!(System::consumers(&ACCOUNT), 2);
 
-			// When/Then: transitioning from external to local is rejected because it
-			// needs a new consumer reference.
-			let keys = UintAuthorityId(ACCOUNT + 1).into();
-			let proof = create_set_keys_proof(ACCOUNT, &UintAuthorityId(ACCOUNT + 1));
-			assert_noop!(
-				Session::set_keys(RuntimeOrigin::signed(ACCOUNT), keys, proof),
-				Error::<Test>::NoAccount,
-			);
-		});
+				// Purging does not depend on how the account is stored.
+				purge_local();
+				assert!(!has_name());
+				assert_eq!(System::consumers(&ACCOUNT), 0);
+			});
+		}
+
+		#[test]
+		fn without_a_deposit_only_existing_references_are_named() {
+			new_test_ext().execute_with(|| {
+				setup_account();
+				set_local(ACCOUNT);
+				let _ = Balances::release_all(
+					&HoldReason::Keys.into(),
+					&ACCOUNT,
+					frame_support::traits::tokens::Precision::Exact,
+				);
+				make_old(1);
+				assert!(has_name());
+				assert_eq!(System::consumers(&ACCOUNT), 1);
+				make_old(0);
+				assert!(!has_name());
+			});
+		}
+
+		#[test]
+		fn only_locally_registered_keys_count() {
+			new_test_ext().execute_with(|| {
+				setup_account();
+				make_old(1);
+				assert!(!has_name());
+				set_remote(ACCOUNT);
+				make_old(1);
+				assert!(!has_name());
+			});
+		}
 	}
 }
 

@@ -54,7 +54,9 @@ mod fungible_and_currency;
 mod fungible_conformance_tests;
 mod fungible_tests;
 mod general_tests;
+mod instance_tests;
 mod reentrancy_tests;
+mod reference_tests;
 
 type Block = frame_system::mocking::MockBlock<Test>;
 
@@ -85,11 +87,40 @@ impl VariantCount for TestId {
 pub(crate) type AccountId = <Test as frame_system::Config>::AccountId;
 pub(crate) type Balance = <Test as Config>::Balance;
 
+/// A pallet that owns an account.
+#[frame_support::pallet]
+pub mod pots {
+	use frame_support::{
+		pallet_prelude::*,
+		traits::{AccountReference, ReferenceKind},
+	};
+
+	#[pallet::pallet]
+	pub struct Pallet<T>(_);
+
+	#[pallet::config]
+	pub trait Config: frame_system::Config {}
+
+	#[pallet::composite_enum]
+	pub enum ReferenceReason {
+		Pot,
+	}
+
+	impl AccountReference for ReferenceReason {
+		fn kind(&self) -> ReferenceKind {
+			ReferenceKind::SystemOwned { accept_evictable: false }
+		}
+	}
+}
+
+impl pots::Config for Test {}
+
 frame_support::construct_runtime!(
 	pub enum Test {
 		System: frame_system,
 		Balances: pallet_balances,
 		TransactionPayment: pallet_transaction_payment,
+		Pots: pots,
 	}
 );
 
@@ -105,6 +136,7 @@ parameter_types! {
 impl frame_system::Config for Test {
 	type Block = Block;
 	type AccountData = super::AccountData<u64>;
+	type ReferenceNaming = (Balances,);
 }
 
 #[derive_impl(pallet_transaction_payment::config_preludes::TestDefaultConfig)]
@@ -430,9 +462,7 @@ pub(crate) fn get_test_account_data(who: AccountId) -> AccountData<Balance> {
 
 /// Same as `get_test_account_data`, but returns a `frame_system::AccountInfo` with the data filled
 /// in.
-pub(crate) fn get_test_account(
-	who: AccountId,
-) -> frame_system::AccountInfo<u32, AccountData<Balance>> {
+pub(crate) fn get_test_account(who: AccountId) -> frame_system::AccountInfoOf<Test> {
 	let mut system_account = frame_system::Account::<Test>::get(&who);
 	let account_data = get_test_account_data(who);
 	system_account.data = account_data;

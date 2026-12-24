@@ -1636,7 +1636,7 @@ fn swap_keeps_nonce_when_spending_whole_balance() {
 		// The native balance is the only reference that keeps `user2` alive.
 		let input_amount = 1000;
 		assert_ok!(Balances::force_set_balance(RuntimeOrigin::root(), user2, input_amount));
-		assert_eq!(System::reference_count(&user2), 1);
+		assert_eq!(System::providers(&user2) + System::sufficients(&user2), 1);
 		System::inc_account_nonce(&user2);
 
 		assert_ok!(AssetConversion::swap_exact_tokens_for_tokens(
@@ -1652,7 +1652,7 @@ fn swap_keeps_nonce_when_spending_whole_balance() {
 		// now.
 		assert_eq!(balance(user2, token_1), 0);
 		assert!(balance(user2, token_2) > 0);
-		assert_eq!(System::reference_count(&user2), 1);
+		assert_eq!(System::providers(&user2) + System::sufficients(&user2), 1);
 		assert_eq!(System::account_nonce(&user2), 1);
 	});
 }
@@ -1691,7 +1691,7 @@ fn swap_reaps_sender_when_sending_whole_balance_to_other() {
 		// The native balance is the only reference that keeps `user2` alive.
 		let input_amount = 1000;
 		assert_ok!(Balances::force_set_balance(RuntimeOrigin::root(), user2, input_amount));
-		assert_eq!(System::reference_count(&user2), 1);
+		assert_eq!(System::providers(&user2) + System::sufficients(&user2), 1);
 
 		assert_ok!(AssetConversion::swap_exact_tokens_for_tokens(
 			RuntimeOrigin::signed(user2),
