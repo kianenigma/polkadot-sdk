@@ -173,7 +173,10 @@ pub struct FundInfo<AccountId, Balance, BlockNumber, LeasePeriod> {
 #[frame_support::pallet]
 pub mod pallet {
 	use super::*;
-	use frame_support::pallet_prelude::*;
+	use frame_support::{
+		pallet_prelude::*,
+		traits::{AccountReference, ReferenceKind},
+	};
 	use frame_system::{ensure_root, ensure_signed, pallet_prelude::*};
 
 	/// The in-code storage version.
@@ -185,7 +188,7 @@ pub mod pallet {
 	pub struct Pallet<T>(_);
 
 	#[pallet::config]
-	pub trait Config: frame_system::Config {
+	pub trait Config: frame_system::Config<RuntimeReferenceReason: From<ReferenceReason>> {
 		#[allow(deprecated)]
 		type RuntimeEvent: From<Event<Self>> + IsType<<Self as frame_system::Config>::RuntimeEvent>;
 
@@ -270,6 +273,22 @@ pub mod pallet {
 		MemoUpdated { who: T::AccountId, para_id: ParaId, memo: Vec<u8> },
 		/// A parachain has been moved to `NewRaise`
 		AddedToNewRaise { para_id: ParaId },
+	}
+
+	/// The reasons why this pallet references an account.
+	#[pallet::composite_enum]
+	pub enum ReferenceReason {
+		/// The account holds the contributions to a crowdloan.
+		#[codec(index = 0)]
+		Fund,
+	}
+
+	impl AccountReference for ReferenceReason {
+		fn kind(&self) -> ReferenceKind {
+			match self {
+				Self::Fund => ReferenceKind::SystemOwned { accept_evictable: false },
+			}
+		}
 	}
 
 	#[pallet::error]
@@ -414,7 +433,10 @@ pub mod pallet {
 
 			let deposit = T::SubmissionDeposit::get();
 
-			frame_system::Pallet::<T>::inc_providers(&Self::fund_account_id(fund_index));
+			frame_system::Pallet::<T>::add_reference(
+				&Self::fund_account_id(fund_index),
+				ReferenceReason::Fund,
+			)?;
 			CurrencyOf::<T>::reserve(&depositor, deposit)?;
 
 			Funds::<T>::insert(
@@ -572,7 +594,10 @@ pub mod pallet {
 
 			// Crowdloan over, burn all funds.
 			let _imba = CurrencyOf::<T>::make_free_balance_be(&pot, Zero::zero());
-			let _ = frame_system::Pallet::<T>::dec_providers(&pot).defensive();
+			// The fund might be older than the names of references.
+			frame_system::Pallet::<T>::name_reference(&pot, ReferenceReason::Fund);
+			let _ = frame_system::Pallet::<T>::remove_reference(&pot, ReferenceReason::Fund)
+				.defensive();
 
 			CurrencyOf::<T>::unreserve(&fund.depositor, fund.deposit);
 			Funds::<T>::remove(index);
@@ -855,6 +880,22 @@ mod crypto {
 	}
 }
 
+/// The para cannot be found by the account of its fund, so it is the hint.
+impl<T: Config> frame_system::NameReferences<T> for Pallet<T> {
+	type Hints = Option<ParaId>;
+
+	fn name_references(
+		who: &T::AccountId,
+		para: &Self::Hints,
+		naming: &mut frame_system::Naming<T>,
+	) {
+		let fund = para.and_then(|para| Funds::<T>::get(para));
+		if fund.is_some_and(|fund| Self::fund_account_id(fund.fund_index) == *who) {
+			naming.name(ReferenceReason::Fund);
+		}
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -913,6 +954,7 @@ mod tests {
 		type SystemWeightInfo = ();
 		type SS58Prefix = ();
 		type OnSetCode = ();
+		type ReferenceNaming = (Crowdloan,);
 		type MaxConsumers = frame_support::traits::ConstU32<16>;
 	}
 
@@ -1705,6 +1747,31 @@ mod tests {
 		});
 	}
 
+	#[test]
+	fn fund_is_named_with_a_hint() {
+		new_test_ext().execute_with(|| {
+			let para = new_para();
+			assert_ok!(Crowdloan::create(RuntimeOrigin::signed(1), para, 1000, 1, 1, 9, None));
+			let pot = Crowdloan::fund_account_id(0);
+			frame_system::Account::<Test>::mutate(&pot, |account| {
+				account.references =
+					frame_system::StoredReferences::Unnamed(frame_system::UnnamedCounts {
+						providers: 1,
+						..Default::default()
+					});
+			});
+			let poke = |para| {
+				let signed = RuntimeOrigin::signed(1);
+				assert_ok!(System::poke_account(signed, pot, (Some(para),).into()));
+				System::has_reference(&pot, ReferenceReason::Fund)
+			};
+			assert!(!poke(para + 1));
+			assert!(poke(para));
+			assert_eq!(System::providers(&pot), 1);
+			assert!(System::is_system_owned(&pot));
+		});
+	}
+
 	// Regression test to check that a pot account with just one provider can be dissolved.
 	#[test]
 	fn dissolve_provider_refs_total_issuance_works() {
@@ -1719,11 +1786,11 @@ mod tests {
 
 			System::run_to_block::<AllPalletsWithSystem>(10);
 
-			// We test the historic case where crowdloan accounts only have one provider:
+			// We test the historic case where the fund had no reference of its own:
 			{
 				let fund = crowdloan::Funds::<Test>::get(para).unwrap();
 				let pot = Crowdloan::fund_account_id(fund.fund_index);
-				System::dec_providers(&pot).unwrap();
+				assert_ok!(System::remove_reference(&pot, ReferenceReason::Fund));
 				assert_eq!(System::providers(&pot), 1);
 			}
 

@@ -72,7 +72,11 @@ pub mod pallet {
 	};
 	use codec::HasCompact;
 	use frame_election_provider_support::{ElectionDataProvider, PageIndex};
-	use frame_support::{traits::ConstBool, weights::WeightMeter, DefaultNoBound, PalletError};
+	use frame_support::{
+		traits::{AccountReference, ConstBool, ReferenceKind},
+		weights::WeightMeter,
+		DefaultNoBound, PalletError,
+	};
 
 	/// Dimensionless weight from the validator self-stake incentive curve. Same underlying type as
 	/// `BalanceOf<T>` for arithmetic compatibility, but represents the output of the sqrt weight
@@ -121,7 +125,7 @@ pub mod pallet {
 	}
 
 	#[pallet::config(with_default)]
-	pub trait Config: frame_system::Config {
+	pub trait Config: frame_system::Config<RuntimeReferenceReason: From<ReferenceReason>> {
 		/// The old trait for staking balance. Deprecated and only used for migrating old ledgers.
 		#[pallet::no_default]
 		type OldCurrency: InspectLockableCurrency<
@@ -445,6 +449,22 @@ pub mod pallet {
 		type OnEraStart: OnEraStart<Self::AccountId>;
 	}
 
+	/// The reasons why this pallet references an account.
+	#[pallet::composite_enum]
+	pub enum ReferenceReason {
+		/// The account holds the rewards of an era.
+		#[codec(index = 0)]
+		EraPot,
+	}
+
+	impl AccountReference for ReferenceReason {
+		fn kind(&self) -> ReferenceKind {
+			match self {
+				Self::EraPot => ReferenceKind::SystemOwned { accept_evictable: false },
+			}
+		}
+	}
+
 	/// A reason for placing a hold on funds.
 	#[pallet::composite_enum]
 	pub enum HoldReason {
@@ -766,10 +786,11 @@ pub mod pallet {
 		fn get() -> u32 {
 			let bonding_duration = T::BondingDuration::get();
 			bonding_duration.saturating_add(OFFENCE_QUEUE_ERAS_BOUND) // adding OFFENCE_QUEUE_ERAS_BOUND eras
-			                                                 // to add headroom to
-			                                                 // the bound for runtime upgrades that
-			                                                 // lower BondingDuration so we avoid
-			                                                 // the try_into trap.
+			                                                          // to add headroom to
+			                                                          // the bound for runtime
+			                                                          // upgrades that
+			                                                          // lower BondingDuration so we
+			                                                          // avoid the try_into trap.
 		}
 	}
 

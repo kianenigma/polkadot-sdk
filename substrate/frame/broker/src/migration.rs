@@ -143,7 +143,7 @@ mod v3 {
 	impl<T: Config> UncheckedOnRuntimeUpgrade for MigrateToV3Impl<T> {
 		fn on_runtime_upgrade() -> frame_support::weights::Weight {
 			let acc = Pallet::<T>::account_id();
-			System::<T>::inc_providers(&acc);
+			let _ = System::<T>::add_reference(&acc, ReferenceReason::Pot);
 			// calculate and return migration weights
 			T::DbWeight::get().writes(1)
 		}
@@ -343,8 +343,12 @@ pub mod v4 {
 				old_configuration_leadin_length,
 				old_sale_start,
 				old_sale_info_leadin_length,
-			): (BlockNumberFor<T>, BlockNumberFor<T>, BlockNumberFor<T>, BlockNumberFor<T>) =
-				Decode::decode(&mut &state[..]).expect("pre_upgrade provides a valid state; qed");
+			): (
+				BlockNumberFor<T>,
+				BlockNumberFor<T>,
+				BlockNumberFor<T>,
+				BlockNumberFor<T>,
+			) = Decode::decode(&mut &state[..]).expect("pre_upgrade provides a valid state; qed");
 
 			if let Some(config_record) = Configuration::<T>::get() {
 				ensure!(
