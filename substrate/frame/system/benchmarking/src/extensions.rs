@@ -158,7 +158,7 @@ mod benchmarks {
 		let caller: T::AccountId = account("caller", 0, 0);
 		let mut info = frame_system::AccountInfo::default();
 		info.nonce = 1u32.into();
-		info.providers = 1;
+		info.references = frame_system::AccountReferences::legacy(0, 1, 0);
 		let expected_nonce = info.nonce + 1u32.into();
 		frame_system::Account::<T>::insert(caller.clone(), info);
 		let len = 0_usize;

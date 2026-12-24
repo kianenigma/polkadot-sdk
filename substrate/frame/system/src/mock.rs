@@ -16,7 +16,10 @@
 // limitations under the License.
 
 use crate::{self as frame_system, *};
-use frame_support::{derive_impl, parameter_types};
+use frame_support::{
+	derive_impl, parameter_types,
+	traits::{ReferenceKind, VariantCount},
+};
 use sp_runtime::{type_with_default::TypeWithDefault, BuildStorage, Perbill};
 
 type Block = mocking::MockBlock<Test>;
@@ -83,6 +86,56 @@ impl OnKilledAccount<u64> for RecordKilled {
 	}
 }
 
+parameter_types! {
+	pub static Dropped: Vec<(u64, u32)> = vec![];
+}
+
+pub struct RecordDropped;
+impl OnAccountDataDropped<u64, u32> for RecordDropped {
+	const ENABLED: bool = true;
+
+	fn on_account_data_dropped(who: &u64, data: u32) {
+		// The account is already gone.
+		assert!(!System::account_exists(who));
+		Dropped::mutate(|d| d.push((*who, data)));
+	}
+}
+
+#[derive(Copy, Clone, Eq, PartialEq, Debug, Encode, Decode)]
+pub enum TestReason {
+	Provider,
+	OtherProvider,
+	Blocking,
+	Pot,
+	OpenPot,
+}
+
+impl VariantCount for TestReason {
+	const VARIANT_COUNT: u32 = 5;
+}
+
+impl AccountReference for TestReason {
+	fn kind(&self) -> ReferenceKind {
+		match self {
+			Self::Provider | Self::OtherProvider => ReferenceKind::Provider,
+			Self::Blocking => ReferenceKind::Blocking,
+			Self::Pot => ReferenceKind::SystemOwned { accept_items: false },
+			Self::OpenPot => ReferenceKind::SystemOwned { accept_items: true },
+		}
+	}
+}
+
+parameter_types! {
+	pub const TestSlots: &'static [(u8, TestReason)] = &[
+		(0, TestReason::Provider),
+		(1, TestReason::OtherProvider),
+		// Slot 2 is not used on purpose.
+		(3, TestReason::Blocking),
+		(4, TestReason::Pot),
+		(15, TestReason::OpenPot),
+	];
+}
+
 #[derive(Debug, TypeInfo)]
 pub struct DefaultNonceProvider;
 impl Get<u64> for DefaultNonceProvider {
@@ -106,6 +159,9 @@ impl Config for Test {
 	type Version = Version;
 	type AccountData = u32;
 	type OnKilledAccount = RecordKilled;
+	type OnAccountDataDropped = RecordDropped;
+	type RuntimeReferenceReason = TestReason;
+	type ReferenceSlots = FixedReferenceSlots<TestSlots>;
 	type MultiBlockMigrator = MockedMigrator;
 	type Nonce = TypeWithDefault<u64, DefaultNonceProvider>;
 }

@@ -72,7 +72,7 @@ impl<T: Config> CheckNonce<T> {
 		nonce: T::Nonce,
 	) -> Result<ValidNonceInfo, TransactionValidityError> {
 		let account = crate::Account::<T>::get(who);
-		if account.providers.is_zero() && account.sufficients.is_zero() {
+		if !account.references.any() {
 			// Nonce storage not paid for
 			return Err(InvalidTransaction::Payment.into());
 		}
@@ -224,9 +224,7 @@ mod tests {
 				1,
 				crate::AccountInfo {
 					nonce: 1u64.into(),
-					consumers: 0,
-					providers: 1,
-					sufficients: 0,
+					references: crate::AccountReferences::legacy(0, 1, 0),
 					data: 0,
 				},
 			);
@@ -288,9 +286,7 @@ mod tests {
 				2,
 				crate::AccountInfo {
 					nonce: 1u64.into(),
-					consumers: 0,
-					providers: 1,
-					sufficients: 0,
+					references: crate::AccountReferences::legacy(0, 1, 0),
 					data: 0,
 				},
 			);
@@ -298,9 +294,7 @@ mod tests {
 				3,
 				crate::AccountInfo {
 					nonce: 1u64.into(),
-					consumers: 0,
-					providers: 0,
-					sufficients: 1,
+					references: crate::AccountReferences::legacy(0, 0, 1),
 					data: 0,
 				},
 			);
@@ -376,9 +370,7 @@ mod tests {
 				1,
 				crate::AccountInfo {
 					nonce: 1u64.into(),
-					consumers: 0,
-					providers: 1,
-					sufficients: 0,
+					references: crate::AccountReferences::legacy(0, 1, 0),
 					data: 0,
 				},
 			);
@@ -397,9 +389,7 @@ mod tests {
 			// only the nonce should be altered by the preparation step
 			let expected_info = crate::AccountInfo {
 				nonce: 2u64.into(),
-				consumers: 0,
-				providers: 1,
-				sufficients: 0,
+				references: crate::AccountReferences::legacy(0, 1, 0),
 				data: 42,
 			};
 			assert_eq!(crate::Account::<Test>::get(1), expected_info);

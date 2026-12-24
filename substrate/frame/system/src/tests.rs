@@ -15,6 +15,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// The deprecated functions are still tested, and stand for pallets that use them.
+#![allow(deprecated)]
+
 use crate::*;
 use frame_support::{
 	assert_noop, assert_ok,
@@ -106,9 +109,7 @@ fn stored_map_works() {
 			Account::<Test>::get(0),
 			AccountInfo {
 				nonce: 0u64.into(),
-				providers: 1,
-				consumers: 0,
-				sufficients: 0,
+				references: crate::AccountReferences::legacy(0, 1, 0),
 				data: 42
 			}
 		);
@@ -783,13 +784,12 @@ fn events_not_emitted_during_genesis() {
 	new_test_ext().execute_with(|| {
 		// Block Number is zero at genesis
 		assert!(System::block_number().is_zero());
-		let mut account_data = AccountInfo::default();
-		System::on_created_account(Default::default(), &mut account_data);
+		System::on_created_account(Default::default());
 		// No events registered at the genesis block
 		assert!(!System::read_events_no_consensus().any(|_| true));
 		// Events will be emitted starting on block 1
 		System::set_block_number(1);
-		System::on_created_account(Default::default(), &mut account_data);
+		System::on_created_account(Default::default());
 		assert!(System::events().len() == 1);
 	});
 }

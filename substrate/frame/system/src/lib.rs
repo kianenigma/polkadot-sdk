@@ -137,9 +137,9 @@ use frame_support::{
 	pallet_prelude::Pays,
 	storage::{self, StorageStreamIter},
 	traits::{
-		ConstU32, Contains, EnsureOrigin, EnsureOriginWithArg, Get, HandleLifetime,
-		OnKilledAccount, OnNewAccount, OnRuntimeUpgrade, OriginTrait, PalletInfo, SortedMembers,
-		StoredMap, TypedGet,
+		AccountReference, ConstU32, Contains, EnsureOrigin, EnsureOriginWithArg, Get,
+		HandleLifetime, OnAccountDataDropped, OnKilledAccount, OnNewAccount, OnRuntimeUpgrade,
+		OriginTrait, PalletInfo, SortedMembers, StoredMap, TypedGet,
 	},
 	Parameter,
 };
@@ -157,6 +157,7 @@ use sp_io::TestExternalities;
 pub mod limits;
 #[cfg(test)]
 pub(crate) mod mock;
+pub mod references;
 
 pub mod offchain;
 
@@ -188,6 +189,9 @@ pub use extensions::{
 pub use extensions::check_mortality::CheckMortality as CheckEra;
 pub use frame_support::dispatch::RawOrigin;
 use frame_support::traits::{Authorize, PostInherents, PostTransactions, PreInherents};
+pub use references::{
+	AccountReferences, AccountStatus, DataOwner, Enforcement, FixedReferenceSlots, ReferenceSlots,
+};
 use sp_core::storage::StateVersion;
 pub use weights::WeightInfo;
 
@@ -240,6 +244,13 @@ pub trait ConsumerLimits {
 	/// Note: This is not enforced and it's up to the chain's author to ensure this reflects the
 	/// actual situation.
 	fn max_overflow() -> RefCount;
+	/// The number of items that may be placed on one account with [`Pallet::add_item`].
+	///
+	/// They do not count towards [`ConsumerLimits::max_consumers`], and cannot prevent any other
+	/// reference.
+	fn max_items() -> RefCount {
+		u16::MAX.into()
+	}
 }
 
 impl<const Z: u32> ConsumerLimits for ConstU32<Z> {
@@ -384,6 +395,8 @@ pub mod pallet {
 			type AccountData = ();
 			type OnNewAccount = ();
 			type OnKilledAccount = ();
+			type OnAccountDataDropped = ();
+			type ReferenceSlots = ();
 			type SystemWeightInfo = ();
 			type ExtensionsWeightInfo = TestExtensionsWeight;
 			type SS58Prefix = ();
@@ -401,6 +414,8 @@ pub mod pallet {
 			type PalletInfo = ();
 			#[inject_runtime_type]
 			type RuntimeTask = ();
+			#[inject_runtime_type]
+			type RuntimeReferenceReason = ();
 			type BaseCallFilter = frame_support::traits::Everything;
 			type BlockHashCount = TestBlockHashCount<frame_support::traits::ConstU32<10>>;
 			type OnSetCode = ();
@@ -455,6 +470,12 @@ pub mod pallet {
 			/// What to do if an account is fully reaped from the system.
 			type OnKilledAccount = ();
 
+			/// How to handle account data that is left when an account is deleted.
+			type OnAccountDataDropped = ();
+
+			/// Assign slots by the order of the reasons. Overwrite this in production.
+			type ReferenceSlots = ();
+
 			/// Weight information for the extrinsics of this pallet.
 			type SystemWeightInfo = ();
 
@@ -492,6 +513,8 @@ pub mod pallet {
 			/// The aggregated Task type, injected by `construct_runtime!`.
 			#[inject_runtime_type]
 			type RuntimeTask = ();
+			#[inject_runtime_type]
+			type RuntimeReferenceReason = ();
 
 			/// Converts a module to the index of the module, injected by `construct_runtime!`.
 			#[inject_runtime_type]
@@ -672,6 +695,24 @@ pub mod pallet {
 		/// All resources should be cleaned up associated with the given account.
 		type OnKilledAccount: OnKilledAccount<Self::AccountId>;
 
+		/// Handles the [`Config::AccountData`] that is left when an account is deleted.
+		///
+		/// If this is set, then account data stays in place for as long as the account exists. If
+		/// it is `()`, then whoever owns the data removes it once the data alone does not justify
+		/// keeping the account.
+		type OnAccountDataDropped: OnAccountDataDropped<Self::AccountId, Self::AccountData>;
+
+		/// The aggregated named reasons for referencing an account.
+		#[pallet::no_default_bounds]
+		type RuntimeReferenceReason: AccountReference + Debug;
+
+		/// Where in [`AccountReferences`] each [`Config::RuntimeReferenceReason`] is stored.
+		///
+		/// `()` assigns slots by order, which changes when pallets are added or removed. A chain
+		/// with persistent state should use [`FixedReferenceSlots`].
+		#[pallet::no_default_bounds]
+		type ReferenceSlots: ReferenceSlots<Self::RuntimeReferenceReason>;
+
 		/// Weight information for the extrinsics of this pallet.
 		type SystemWeightInfo: WeightInfo;
 
@@ -737,6 +778,7 @@ pub mod pallet {
 		#[cfg(feature = "std")]
 		fn integrity_test() {
 			T::BlockWeights::get().validate().expect("The weights are invalid.");
+			references::check_slots::<T>();
 		}
 	}
 
@@ -1281,15 +1323,8 @@ pub type RefCount = u32;
 pub struct AccountInfo<Nonce, AccountData> {
 	/// The number of transactions this account has sent.
 	pub nonce: Nonce,
-	/// The number of other modules that currently depend on this account's existence. The account
-	/// cannot be reaped until this is zero.
-	pub consumers: RefCount,
-	/// The number of other modules that allow this account to exist. The account may not be reaped
-	/// until this and `sufficients` are both zero.
-	pub providers: RefCount,
-	/// The number of modules that allow this account to exist for their own purposes only. The
-	/// account may not be reaped until this and `providers` are both zero.
-	pub sufficients: RefCount,
+	/// The reasons why this account exists and must keep existing.
+	pub references: AccountReferences,
 	/// The additional data that belongs to this account. Used to store the balance(s) in a lot of
 	/// chains.
 	pub data: AccountData,
@@ -1721,6 +1756,7 @@ impl<T: Config> Pallet<T> {
 
 	/// Increment the reference counter on an account.
 	#[deprecated = "Use `inc_consumers` instead"]
+	#[allow(deprecated)]
 	pub fn inc_ref(who: &T::AccountId) {
 		let _ = Self::inc_consumers(who);
 	}
@@ -1728,6 +1764,7 @@ impl<T: Config> Pallet<T> {
 	/// Decrement the reference counter on an account. This *MUST* only be done once for every time
 	/// you called `inc_consumers` on `who`.
 	#[deprecated = "Use `dec_consumers` instead"]
+	#[allow(deprecated)]
 	pub fn dec_ref(who: &T::AccountId) {
 		let _ = Self::dec_consumers(who);
 	}
@@ -1742,209 +1779,6 @@ impl<T: Config> Pallet<T> {
 	#[deprecated = "Use `!is_provider_required` instead"]
 	pub fn allow_death(who: &T::AccountId) -> bool {
 		!Self::is_provider_required(who)
-	}
-
-	/// Increment the provider reference counter on an account.
-	pub fn inc_providers(who: &T::AccountId) -> IncRefStatus {
-		Account::<T>::mutate(who, |a| {
-			if a.providers == 0 && a.sufficients == 0 {
-				// Account is being created.
-				a.providers = 1;
-				Self::on_created_account(who.clone(), a);
-				IncRefStatus::Created
-			} else {
-				a.providers = a.providers.saturating_add(1);
-				IncRefStatus::Existed
-			}
-		})
-	}
-
-	/// Decrement the provider reference counter on an account.
-	///
-	/// This *MUST* only be done once for every time you called `inc_providers` on `who`.
-	pub fn dec_providers(who: &T::AccountId) -> Result<DecRefStatus, DispatchError> {
-		Account::<T>::try_mutate_exists(who, |maybe_account| {
-			if let Some(mut account) = maybe_account.take() {
-				if account.providers == 0 {
-					// Logic error - cannot decrement beyond zero.
-					log::error!(
-						target: LOG_TARGET,
-						"Logic error: Unexpected underflow in reducing provider",
-					);
-					account.providers = 1;
-				}
-				match (account.providers, account.consumers, account.sufficients) {
-					(1, 0, 0) => {
-						// No providers left (and no consumers) and no sufficients. Account dead.
-
-						Pallet::<T>::on_killed_account(who.clone());
-						Ok(DecRefStatus::Reaped)
-					},
-					(1, c, _) if c > 0 => {
-						// Cannot remove last provider if there are consumers.
-						Err(DispatchError::ConsumerRemaining)
-					},
-					(x, _, _) => {
-						// Account will continue to exist as there is either > 1 provider or
-						// > 0 sufficients.
-						account.providers = x - 1;
-						*maybe_account = Some(account);
-						Ok(DecRefStatus::Exists)
-					},
-				}
-			} else {
-				log::error!(
-					target: LOG_TARGET,
-					"Logic error: Account already dead when reducing provider",
-				);
-				Ok(DecRefStatus::Reaped)
-			}
-		})
-	}
-
-	/// Increment the self-sufficient reference counter on an account.
-	pub fn inc_sufficients(who: &T::AccountId) -> IncRefStatus {
-		Account::<T>::mutate(who, |a| {
-			if a.providers + a.sufficients == 0 {
-				// Account is being created.
-				a.sufficients = 1;
-				Self::on_created_account(who.clone(), a);
-				IncRefStatus::Created
-			} else {
-				a.sufficients = a.sufficients.saturating_add(1);
-				IncRefStatus::Existed
-			}
-		})
-	}
-
-	/// Decrement the sufficients reference counter on an account.
-	///
-	/// This *MUST* only be done once for every time you called `inc_sufficients` on `who`.
-	pub fn dec_sufficients(who: &T::AccountId) -> DecRefStatus {
-		Account::<T>::mutate_exists(who, |maybe_account| {
-			if let Some(mut account) = maybe_account.take() {
-				if account.sufficients == 0 {
-					// Logic error - cannot decrement beyond zero.
-					log::error!(
-						target: LOG_TARGET,
-						"Logic error: Unexpected underflow in reducing sufficients",
-					);
-				}
-				match (account.sufficients, account.providers) {
-					(0, 0) | (1, 0) => {
-						Pallet::<T>::on_killed_account(who.clone());
-						DecRefStatus::Reaped
-					},
-					(x, _) => {
-						account.sufficients = x.saturating_sub(1);
-						*maybe_account = Some(account);
-						DecRefStatus::Exists
-					},
-				}
-			} else {
-				log::error!(
-					target: LOG_TARGET,
-					"Logic error: Account already dead when reducing provider",
-				);
-				DecRefStatus::Reaped
-			}
-		})
-	}
-
-	/// The number of outstanding provider references for the account `who`.
-	pub fn providers(who: &T::AccountId) -> RefCount {
-		Account::<T>::get(who).providers
-	}
-
-	/// The number of outstanding sufficient references for the account `who`.
-	pub fn sufficients(who: &T::AccountId) -> RefCount {
-		Account::<T>::get(who).sufficients
-	}
-
-	/// The number of outstanding provider and sufficient references for the account `who`.
-	pub fn reference_count(who: &T::AccountId) -> RefCount {
-		let a = Account::<T>::get(who);
-		a.providers + a.sufficients
-	}
-
-	/// Increment the reference counter on an account.
-	///
-	/// The account `who`'s `providers` must be non-zero and the current number of consumers must
-	/// be less than `MaxConsumers::max_consumers()` or this will return an error.
-	pub fn inc_consumers(who: &T::AccountId) -> Result<(), DispatchError> {
-		Account::<T>::try_mutate(who, |a| {
-			if a.providers > 0 {
-				if a.consumers < T::MaxConsumers::max_consumers() {
-					a.consumers = a.consumers.saturating_add(1);
-					Ok(())
-				} else {
-					Err(DispatchError::TooManyConsumers)
-				}
-			} else {
-				Err(DispatchError::NoProviders)
-			}
-		})
-	}
-
-	/// Increment the reference counter on an account, ignoring the `MaxConsumers` limits.
-	///
-	/// The account `who`'s `providers` must be non-zero or this will return an error.
-	pub fn inc_consumers_without_limit(who: &T::AccountId) -> Result<(), DispatchError> {
-		Account::<T>::try_mutate(who, |a| {
-			if a.providers > 0 {
-				a.consumers = a.consumers.saturating_add(1);
-				Ok(())
-			} else {
-				Err(DispatchError::NoProviders)
-			}
-		})
-	}
-
-	/// Decrement the reference counter on an account. This *MUST* only be done once for every time
-	/// you called `inc_consumers` on `who`.
-	pub fn dec_consumers(who: &T::AccountId) {
-		Account::<T>::mutate(who, |a| {
-			if a.consumers > 0 {
-				a.consumers -= 1;
-			} else {
-				log::error!(
-					target: LOG_TARGET,
-					"Logic error: Unexpected underflow in reducing consumer",
-				);
-			}
-		})
-	}
-
-	/// The number of outstanding references for the account `who`.
-	pub fn consumers(who: &T::AccountId) -> RefCount {
-		Account::<T>::get(who).consumers
-	}
-
-	/// True if the account has some outstanding consumer references.
-	pub fn is_provider_required(who: &T::AccountId) -> bool {
-		Account::<T>::get(who).consumers != 0
-	}
-
-	/// True if the account has no outstanding consumer references or more than one provider.
-	pub fn can_dec_provider(who: &T::AccountId) -> bool {
-		let a = Account::<T>::get(who);
-		a.consumers == 0 || a.providers > 1
-	}
-
-	/// True if the account has at least one provider reference and adding `amount` consumer
-	/// references would not take it above the the maximum.
-	pub fn can_accrue_consumers(who: &T::AccountId, amount: u32) -> bool {
-		let a = Account::<T>::get(who);
-		match a.consumers.checked_add(amount) {
-			Some(c) => a.providers > 0 && c <= T::MaxConsumers::max_consumers(),
-			None => false,
-		}
-	}
-
-	/// True if the account has at least one provider reference and fewer consumer references than
-	/// the maximum.
-	pub fn can_inc_consumer(who: &T::AccountId) -> bool {
-		Self::can_accrue_consumers(who, 1)
 	}
 
 	/// Deposits an event into this block's event record.
@@ -2481,7 +2315,7 @@ impl<T: Config> Pallet<T> {
 	}
 
 	/// An account is being created.
-	pub fn on_created_account(who: T::AccountId, _a: &mut AccountInfo<T::Nonce, T::AccountData>) {
+	fn on_created_account(who: T::AccountId) {
 		T::OnNewAccount::on_new_account(&who);
 		Self::deposit_event(Event::NewAccount { account: who });
 	}
@@ -2592,6 +2426,7 @@ pub fn unique(entropy: impl Encode) -> [u8; 32] {
 
 /// Event handler which registers a provider when created.
 pub struct Provider<T>(PhantomData<T>);
+#[allow(deprecated)]
 impl<T: Config> HandleLifetime<T::AccountId> for Provider<T> {
 	fn created(t: &T::AccountId) -> Result<(), DispatchError> {
 		Pallet::<T>::inc_providers(t);
@@ -2604,6 +2439,7 @@ impl<T: Config> HandleLifetime<T::AccountId> for Provider<T> {
 
 /// Event handler which registers a self-sufficient when created.
 pub struct SelfSufficient<T>(PhantomData<T>);
+#[allow(deprecated)]
 impl<T: Config> HandleLifetime<T::AccountId> for SelfSufficient<T> {
 	fn created(t: &T::AccountId) -> Result<(), DispatchError> {
 		Pallet::<T>::inc_sufficients(t);
@@ -2617,6 +2453,7 @@ impl<T: Config> HandleLifetime<T::AccountId> for SelfSufficient<T> {
 
 /// Event handler which registers a consumer when created.
 pub struct Consumer<T>(PhantomData<T>);
+#[allow(deprecated)]
 impl<T: Config> HandleLifetime<T::AccountId> for Consumer<T> {
 	fn created(t: &T::AccountId) -> Result<(), DispatchError> {
 		Pallet::<T>::inc_consumers(t)
@@ -2646,6 +2483,10 @@ impl<T: Config> BlockNumberProvider for Pallet<T> {
 ///
 /// Anything more complex will need more sophisticated logic.
 impl<T: Config> StoredMap<T::AccountId, T::AccountData> for Pallet<T> {
+	fn keeps_leftovers() -> bool {
+		T::OnAccountDataDropped::ENABLED
+	}
+
 	fn get(k: &T::AccountId) -> T::AccountData {
 		Account::<T>::get(k).data
 	}
@@ -2658,7 +2499,7 @@ impl<T: Config> StoredMap<T::AccountId, T::AccountData> for Pallet<T> {
 		let is_default = account.data == T::AccountData::default();
 		let mut some_data = if is_default { None } else { Some(account.data) };
 		let result = f(&mut some_data)?;
-		if Self::providers(k) > 0 || Self::sufficients(k) > 0 {
+		if Self::is_referenced(k) {
 			Account::<T>::mutate(k, |a| a.data = some_data.unwrap_or_default());
 		} else {
 			Account::<T>::remove(k)
