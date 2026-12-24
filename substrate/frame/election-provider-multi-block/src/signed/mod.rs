@@ -20,17 +20,35 @@
 //! Signed submissions work on the basis of keeping a queue of submissions from unknown signed
 //! accounts, and sorting them based on the best claimed score to the worst.
 //!
-//! Each submission must put a deposit down. This is parameterize-able by the runtime, and might be
-//! a constant, linear or exponential value. See [`signed::Config::DepositPerPage`] and
-//! [`signed::Config::DepositBase`]. The base deposit is charged once, at
-//! [`signed::Call::register`], and stored with the submission. The deposit held is that base plus
-//! the per-page deposit of the stored pages, at the current per-page price. Accounts in
-//! [`signed::Invulnerables`] have no per-page part.
+//! Each submission must put a deposit down. This is parameterize-able by the runtime. See
+//! [`signed::Config::DepositPerPage`] and [`signed::Config::DepositBase`]. The base deposit is
+//! charged once, at [`signed::Call::register`], and stored with the submission. The deposit held is
+//! that base plus the per-page deposit of the stored pages, at the current per-page price. Accounts
+//! in [`signed::Invulnerables`] have no per-page part.
 //!
-//! During the queuing time, if the queue is full, and a better solution comes in, the weakest
-//! deposit is said to be **Ejected**. Ejected solutions get [`signed::Config::EjectGraceRatio`] of
-//! their deposit back. This is because we have to delete any submitted pages from them on the spot.
-//! They don't get any refund of whatever tx-fee they have paid.
+//! A flat base deposit, independent of the number of registered submissions, is recommended. A base
+//! deposit that grows with the queue lets cheap entries, which are refunded if they are never
+//! verified, price out everyone who registers after them. With a flat deposit, each false claim
+//! that is verified is slashed in full, and together with the reserved invulnerable slots and the
+//! verification of the whole queue, filling the queue with false claims costs one deposit per
+//! false claim, each time the queue is verified.
+//!
+//! A registered submission stays in the queue until it is ejected, wins, is slashed, or is refunded
+//! after the round without being verified. Its pages can be overwritten while the signed phase is
+//! open.
+//!
+//! The queue holds at most [`signed::Config::MaxSubmissions`] entries. Each account in
+//! [`signed::Invulnerables`] has a reserved slot, whether or not it registers, so other accounts
+//! (_vulnerable_ entries) may take at most `MaxSubmissions - Invulnerables.len()` slots (see
+//! [`signed::Pallet::vulnerable_slots`]).
+//!
+//! During the queuing time, if all vulnerable slots are taken, and a new vulnerable claim is
+//! strictly better than the weakest vulnerable entry, that weakest entry is said to be **Ejected**.
+//! Ejected solutions get [`signed::Config::EjectGraceRatio`] of their deposit back. This is because
+//! we have to delete any submitted pages from them on the spot. They don't get any refund of
+//! whatever tx-fee they have paid. A claim equal to the weakest one never ejects it, and is placed
+//! below all existing equal claims, so the oldest of equal claims is verified first. Invulnerables
+//! never eject anyone, and are never ejected.
 //!
 //! Once the time to evaluate the signed phase comes (`Phase::SignedValidation`), the solutions are
 //! checked from best-to-worst claim, and they end up in either of the 3 buckets:
@@ -148,6 +166,14 @@ impl<T: Config> crate::types::SignedInterface for Pallet<T> {
 	fn has_leader(round: u32) -> bool {
 		Submissions::<T>::has_leader(round)
 	}
+
+	fn slashed_in_signed_phase() -> bool {
+		SlashedInSignedPhase::<T>::get()
+	}
+
+	fn on_signed_phase_start() {
+		SlashedInSignedPhase::<T>::kill();
+	}
 }
 
 impl<T: Config> SolutionDataProvider for Pallet<T> {
@@ -227,6 +253,8 @@ impl<T: Config> SolutionDataProvider for Pallet<T> {
 }
 
 /// Something that can compute the base deposit that is collected upon `register`.
+///
+/// `existing_submitters` is the number of submissions already registered in the current round.
 ///
 /// A blanket impl allows for any `Get` to be used as-is, which will always return the said balance
 /// as deposit.
@@ -346,6 +374,9 @@ pub mod pallet {
 			+ BalancedHold<Self::AccountId>;
 
 		/// Base deposit amount for a submission.
+		///
+		/// See the [module docs](crate::signed) for why a base deposit that does not depend on the
+		/// number of registered submissions is recommended.
 		type DepositBase: CalculateBaseDeposit<BalanceOf<Self>>;
 
 		/// Extra deposit per-page.
@@ -357,16 +388,12 @@ pub mod pallet {
 		/// Base reward that is given to the winner.
 		type RewardBase: Get<BalanceOf<Self>>;
 
-		/// Maximum number of submissions. This, combined with `SignedValidationPhase` and `Pages`
-		/// dictates how many signed solutions we can verify.
-		type MaxSubmissions: Get<u32>;
-
-		/// The ratio of the deposit to return in case a signed account submits a solution via
-		/// [`Pallet::register`], but later calls [`Pallet::bail`].
+		/// Maximum number of submissions, including one reserved slot per account in
+		/// [`Invulnerables`].
 		///
-		/// This should be large enough to cover for the deletion cost of possible all pages. To be
-		/// safe, you can put it to 100% to begin with to fully dis-incentivize bailing.
-		type BailoutGraceRatio: Get<Perbill>;
+		/// [`crate::Config::SignedValidationPhase`] must be long enough to verify all of them, see
+		/// [`Pallet::min_signed_validation_phase`].
+		type MaxSubmissions: Get<u32>;
 
 		/// The ratio of the deposit to return in case a signed account is ejected from the queue.
 		///
@@ -412,12 +439,16 @@ pub mod pallet {
 	///
 	/// They are different in that:
 	///
+	/// * Each has a reserved slot in [`SortedScores`]: other accounts may only take
+	///   [`Config::MaxSubmissions`] minus the number of invulnerables, whether or not they have
+	///   registered. So an invulnerable can always register.
+	/// * They never eject anyone from [`SortedScores`], and are never ejected.
 	/// * They always pay a fixed deposit for submission, specified by
 	///   [`Config::InvulnerableDeposit`]. They pay no page deposit.
-	/// * If _ejected_ by better solution from [`SortedScores`], they will get their full deposit
-	///   back.
 	/// * They always get their tx-fee back even if they are _discarded_, up to
 	///   [`Config::MaxFeeRefund`].
+	///
+	/// At most [`Config::MaxSubmissions`] accounts.
 	#[pallet::storage]
 	pub type Invulnerables<T: Config> =
 		StorageValue<_, BoundedVec<T::AccountId, ConstU32<16>>, ValueQuery>;
@@ -431,6 +462,11 @@ pub mod pallet {
 	#[pallet::storage]
 	pub type UnpaidRewards<T: Config> =
 		StorageValue<_, BoundedVec<UnpaidReward<T>, ConstU32<MAX_UNPAID_REWARDS>>, ValueQuery>;
+
+	/// Whether a submission was rejected, and so slashed, since [`crate::types::Phase::Signed`]
+	/// last started. Reset when it starts. Read by [`crate::RerunSignedIfSlashedAndNotQueuedOf`].
+	#[pallet::storage]
+	pub type SlashedInSignedPhase<T: Config> = StorageValue<_, bool, ValueQuery>;
 
 	/// Wrapper type for signed submissions.
 	///
@@ -574,10 +610,15 @@ pub mod pallet {
 
 		/// Try and register a new solution.
 		///
-		/// Registration can only happen for the current round.
+		/// Registration can only happen for the current round, and an account registers at most
+		/// once per round. Different accounts may claim the same score: first come, first served.
+		/// A claim equal to existing claims is placed below all of them, so that the oldest is
+		/// verified first, and it never ejects any of them.
 		///
-		/// registration might fail if the queue is already full, and the solution is not good
-		/// enough to eject the weakest.
+		/// An invulnerable always fits in its reserved slot, and never ejects anyone. See
+		/// [`Self::insert_vulnerable`] for everyone else.
+		///
+		/// Returns `true` if an entry was ejected.
 		fn try_register(
 			round: u32,
 			who: &T::AccountId,
@@ -592,76 +633,97 @@ pub mod pallet {
 			metadata: SubmissionMetadata<T>,
 		) -> Result<bool, DispatchError> {
 			let mut sorted_scores = SortedScores::<T>::get(round);
+			// one entry per account; this does not look at the claimed score.
+			ensure!(!sorted_scores.iter().any(|(x, _)| x == who), Error::<T>::Duplicate);
+			debug_assert!(!SubmissionMetadataStorage::<T>::contains_key(round, who));
 
-			let did_eject = if let Some(_) = sorted_scores.iter().position(|(x, _)| x == who) {
-				return Err(Error::<T>::Duplicate.into());
+			let invulnerables = Invulnerables::<T>::get();
+			let claim = metadata.claimed_score;
+			let maybe_ejected = if invulnerables.contains(who) {
+				Self::insert_invulnerable(&mut sorted_scores, who, claim)?;
+				None
 			} else {
-				// must be new.
-				debug_assert!(!SubmissionMetadataStorage::<T>::contains_key(round, who));
-
-				let insert_idx = match sorted_scores
-					.binary_search_by_key(&metadata.claimed_score, |(_, y)| *y)
-				{
-					// an equal score exists, unlikely, but could very well happen. We just put them
-					// next to each other.
-					Ok(pos) => pos,
-					// new score, should be inserted in this pos.
-					Err(pos) => pos,
-				};
-
-				let mut record = (who.clone(), metadata.claimed_score);
-				if sorted_scores.is_full() {
-					let remove_idx = sorted_scores
-						.iter()
-						.position(|(x, _)| !Pallet::<T>::is_invulnerable(x))
-						.ok_or(Error::<T>::QueueFull)?;
-					if insert_idx > remove_idx {
-						// we have a better solution
-						core::mem::swap(&mut sorted_scores[remove_idx], &mut record);
-						// slicing safety note:
-						// - `insert_idx` is at most `sorted_scores.len()`, obtained from
-						//   `binary_search_by_key`, valid for the upper bound of slicing.
-						// - `remove_idx` is a valid index, less then `insert_idx`, obtained from
-						//   `.iter().position()`
-						sorted_scores[remove_idx..insert_idx].rotate_left(1);
-
-						let discarded = record.0;
-						let maybe_metadata =
-							SubmissionMetadataStorage::<T>::take(round, &discarded).defensive();
-						// Note: safe to remove unbounded, as at most `Pages` pages are stored.
-						let _r = SubmissionStorage::<T>::clear_prefix(
-							(round, &discarded),
-							u32::MAX,
-							None,
-						);
-						debug_assert!(_r.unique <= T::Pages::get());
-
-						if let Some(metadata) = maybe_metadata {
-							Pallet::<T>::settle_deposit(
-								round,
-								&discarded,
-								metadata.deposit,
-								T::EjectGraceRatio::get(),
-							);
-						}
-
-						Pallet::<T>::deposit_event(Event::<T>::Ejected(round, discarded));
-						true
-					} else {
-						// we don't have a better solution
-						return Err(Error::<T>::QueueFull.into());
-					}
-				} else {
-					sorted_scores
-						.try_insert(insert_idx, record)
-						.expect("length checked above; qed");
-					false
-				}
+				Self::insert_vulnerable(&mut sorted_scores, &invulnerables, who, claim)?
 			};
+
+			let did_eject = maybe_ejected.is_some();
+			if let Some(ejected) = maybe_ejected {
+				Self::eject(round, ejected);
+			}
 
 			SortedScores::<T>::insert(round, sorted_scores);
 			SubmissionMetadataStorage::<T>::insert(round, who, metadata);
 			Ok(did_eject)
+		}
+
+		/// Insert the claim of an invulnerable. It has a reserved slot, so it never ejects anyone.
+		fn insert_invulnerable(
+			sorted_scores: &mut BoundedVec<(T::AccountId, ElectionScore), T::MaxSubmissions>,
+			who: &T::AccountId,
+			claim: ElectionScore,
+		) -> DispatchResult {
+			Self::insert_sorted(sorted_scores, who, claim)
+		}
+
+		/// Insert the claim of an account that is not in [`Invulnerables`] (a _vulnerable_ entry).
+		///
+		/// Vulnerable entries take at most [`Pallet::vulnerable_slots`] slots. If they are all
+		/// taken, the claim must be strictly better than the weakest vulnerable entry, which is
+		/// then removed and returned, to be ejected. Otherwise this fails with `QueueFull`.
+		fn insert_vulnerable(
+			sorted_scores: &mut BoundedVec<(T::AccountId, ElectionScore), T::MaxSubmissions>,
+			invulnerables: &[T::AccountId],
+			who: &T::AccountId,
+			claim: ElectionScore,
+		) -> Result<Option<T::AccountId>, DispatchError> {
+			let vulnerable = |x: &T::AccountId| !invulnerables.contains(x);
+			let vulnerable_count = sorted_scores.iter().filter(|(x, _)| vulnerable(x)).count();
+
+			let maybe_ejected = if vulnerable_count < Pallet::<T>::vulnerable_slots() as usize {
+				None
+			} else {
+				// the weakest vulnerable entry is the first one, as the list is sorted ascending.
+				let weakest_idx = sorted_scores
+					.iter()
+					.position(|(x, _)| vulnerable(x))
+					.ok_or(Error::<T>::QueueFull)?;
+				ensure!(claim.strict_better(sorted_scores[weakest_idx].1), Error::<T>::QueueFull);
+				Some(sorted_scores.remove(weakest_idx).0)
+			};
+
+			Self::insert_sorted(sorted_scores, who, claim)?;
+			Ok(maybe_ejected)
+		}
+
+		/// Insert `claim` below all entries with an equal claim: first come, first served.
+		fn insert_sorted(
+			sorted_scores: &mut BoundedVec<(T::AccountId, ElectionScore), T::MaxSubmissions>,
+			who: &T::AccountId,
+			claim: ElectionScore,
+		) -> DispatchResult {
+			let insert_idx = sorted_scores.partition_point(|(_, score)| *score < claim);
+			sorted_scores
+				.try_insert(insert_idx, (who.clone(), claim))
+				.map_err(|_| Error::<T>::QueueFull.into())
+		}
+
+		/// Remove the data of an ejected entry, and settle its deposit.
+		fn eject(round: u32, ejected: T::AccountId) {
+			let maybe_metadata = SubmissionMetadataStorage::<T>::take(round, &ejected).defensive();
+			// Note: safe to remove unbounded, as at most `Pages` pages are stored.
+			let _r = SubmissionStorage::<T>::clear_prefix((round, &ejected), u32::MAX, None);
+			debug_assert!(_r.unique <= T::Pages::get());
+
+			if let Some(metadata) = maybe_metadata {
+				Pallet::<T>::settle_deposit(
+					round,
+					&ejected,
+					metadata.deposit,
+					T::EjectGraceRatio::get(),
+				);
+			}
+
+			Pallet::<T>::deposit_event(Event::<T>::Ejected(round, ejected));
 		}
 
 		/// Submit a page of `solution` to the `page` index of `who`'s submission.
@@ -935,8 +997,6 @@ pub mod pallet {
 		Ejected(u32, T::AccountId),
 		/// The given account has been discarded.
 		Discarded(u32, T::AccountId),
-		/// The given account has bailed.
-		Bailed(u32, T::AccountId),
 	}
 
 	#[pallet::error]
@@ -957,7 +1017,8 @@ pub mod pallet {
 		RoundNotOver,
 		/// Bad witness data provided.
 		BadWitnessData,
-		/// Too many invulnerable accounts are provided,
+		/// Too many invulnerable accounts are provided: more than 16, or more than
+		/// [`Config::MaxSubmissions`].
 		TooManyInvulnerables,
 		/// No [`UnpaidRewards`] entry exists for the caller in the given round.
 		NoUnpaidReward,
@@ -965,11 +1026,18 @@ pub mod pallet {
 		PotStillDepleted,
 		/// The page has more voters than a page of the voter snapshot.
 		TooManyVoters,
+		/// The claimed score would be rejected by the verifier: it is not strictly better than the
+		/// minimum score, or than the queued solution.
+		ScoreTooLow,
 	}
 
 	#[pallet::call]
 	impl<T: Config> Pallet<T> {
 		/// Register oneself for an upcoming signed election.
+		///
+		/// The claimed score must be one that the verifier would accept to start verifying:
+		/// strictly better than the minimum score, and than the queued solution if any. Otherwise
+		/// this fails with [`Error::ScoreTooLow`].
 		#[pallet::weight(SignedWeightsOf::<T>::register_eject())]
 		#[pallet::call_index(0)]
 		pub fn register(
@@ -978,6 +1046,13 @@ pub mod pallet {
 		) -> DispatchResultWithPostInfo {
 			let who = ensure_signed(origin)?;
 			ensure!(crate::Pallet::<T>::current_phase().is_signed(), Error::<T>::PhaseNotSigned);
+			// a claim that the verifier would reject on `start` can never win.
+			ensure!(
+				<T::Verifier as crate::verifier::Verifier>::ensure_claimed_score_improves(
+					claimed_score
+				),
+				Error::<T>::ScoreTooLow
+			);
 
 			// note: we could already check if this is a duplicate here, but prefer keeping the code
 			// simple for now.
@@ -1042,26 +1117,9 @@ pub mod pallet {
 			}
 		}
 
-		/// Retract a submission.
-		///
-		/// A portion of the deposit may be returned, based on the [`Config::EjectGraceRatio`].
-		///
-		/// This will fully remove the solution from storage.
-		#[pallet::weight(SignedWeightsOf::<T>::bail())]
-		#[pallet::call_index(2)]
-		pub fn bail(origin: OriginFor<T>) -> DispatchResultWithPostInfo {
-			let who = ensure_signed(origin)?;
-			ensure!(crate::Pallet::<T>::current_phase().is_signed(), Error::<T>::PhaseNotSigned);
-			let round = Self::current_round();
-			let metadata = Submissions::<T>::take_submission_with_data(round, &who)
-				.ok_or(Error::<T>::NoSubmission)?;
-
-			let deposit = metadata.deposit;
-			Self::settle_deposit(round, &who, deposit, T::BailoutGraceRatio::get());
-			Self::deposit_event(Event::<T>::Bailed(round, who));
-
-			Ok(None.into())
-		}
+		// NOTE: call index 2 was `bail`, which let a submitter withdraw its own submission. It is
+		// removed: a registered submission stays until it is ejected, wins, is slashed, or is
+		// refunded unverified. Do not reuse this index.
 
 		/// Clear the data of a submitter form an old round.
 		///
@@ -1112,10 +1170,16 @@ pub mod pallet {
 		/// Set the invulnerable list.
 		///
 		/// Dispatch origin must the the same as [`crate::Config::AdminOrigin`].
+		///
+		/// At most [`Config::MaxSubmissions`] accounts, as each has a reserved slot in the queue.
 		#[pallet::call_index(4)]
 		#[pallet::weight(T::DbWeight::get().writes(1))]
 		pub fn set_invulnerables(origin: OriginFor<T>, inv: Vec<T::AccountId>) -> DispatchResult {
 			<T as crate::Config>::AdminOrigin::ensure_origin(origin)?;
+			ensure!(
+				inv.len() <= T::MaxSubmissions::get() as usize,
+				Error::<T>::TooManyInvulnerables
+			);
 			let bounded: BoundedVec<_, ConstU32<16>> =
 				inv.try_into().map_err(|_| Error::<T>::TooManyInvulnerables)?;
 			Invulnerables::<T>::set(bounded);
@@ -1163,6 +1227,16 @@ pub mod pallet {
 
 	#[pallet::hooks]
 	impl<T: Config> Hooks<BlockNumberFor<T>> for Pallet<T> {
+		fn integrity_test() {
+			// The validation window must be able to verify every entry of a full queue, with one
+			// entry of slack. See [`Pallet::min_signed_validation_phase`].
+			assert!(
+				T::SignedPhase::get().is_zero() ||
+					T::SignedValidationPhase::get() >= Self::min_signed_validation_phase(),
+				"SignedValidationPhase must be at least Pages * (MaxSubmissions + 1)"
+			);
+		}
+
 		#[cfg(feature = "try-runtime")]
 		fn try_state(n: BlockNumberFor<T>) -> Result<(), sp_runtime::TryRuntimeError> {
 			Self::do_try_state(n)
@@ -1182,6 +1256,25 @@ impl<T: Config> Pallet<T> {
 
 	fn is_invulnerable(who: &T::AccountId) -> bool {
 		Invulnerables::<T>::get().contains(who)
+	}
+
+	/// The shortest [`crate::Config::SignedValidationPhase`] that this pallet accepts:
+	/// `Pages * (MaxSubmissions + 1)`.
+	///
+	/// Verifying one entry takes [`crate::Config::Pages`] blocks, so this is enough to verify every
+	/// entry of a full queue, one after the other, with one entry of slack.
+	pub fn min_signed_validation_phase() -> BlockNumberFor<T> {
+		let pages: BlockNumberFor<T> = T::Pages::get().into();
+		pages.saturating_mul(T::MaxSubmissions::get().saturating_add(1).into())
+	}
+
+	/// The number of queue slots open to accounts that are not in [`Invulnerables`].
+	///
+	/// This is [`Config::MaxSubmissions`] minus the number of invulnerables, whether or not they
+	/// have registered, so that an invulnerable can always register.
+	pub fn vulnerable_slots() -> u32 {
+		T::MaxSubmissions::get()
+			.saturating_sub(Invulnerables::<T>::decode_len().unwrap_or(0) as u32)
 	}
 
 	/// Transfer `amount` from [`Config::RewardSource`] pot to `to`, or mint if `None`.
@@ -1273,6 +1366,8 @@ impl<T: Config> Pallet<T> {
 		if let Some((loser, metadata)) =
 			Submissions::<T>::take_leader_with_data(current_round).defensive()
 		{
+			SlashedInSignedPhase::<T>::put(true);
+
 			// Slash the deposit.
 			// Note that an invulnerable is not expelled from the list despite the slashing.
 			// Removal should occur only through governance, not automatically. An operational or

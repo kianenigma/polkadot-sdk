@@ -172,6 +172,18 @@
 //! Signed phase is when an offchain miner, aka, `polkadot-staking-miner` should operate upon. See
 //! [`signed`] for more information.
 //!
+//! At the end of [`crate::types::Phase::SignedValidation`], [`Config::IsSignedDone`] decides
+//! whether the election moves on, or whether [`crate::types::Phase::Signed`] starts again, on the
+//! same snapshot and in the same round. Two implementations are provided:
+//!
+//! * [`SignedAlwaysDone`]: always move on, to the unsigned phase if there is one, otherwise to
+//!   [`Config::AreWeDone`].
+//! * [`RerunSignedIfSlashedAndNotQueuedOf`]: start the signed phase again if a submission was
+//!   slashed since the signed phase last started, and nothing is queued. Filling the queue with
+//!   false claims then only buys a delay, paid with a slashed deposit per false claim, each time,
+//!   and the unsigned phase never decides the result alone right after it. The number of times the
+//!   signed phase starts again is not capped.
+//!
 //! ## Unsigned Phase
 //!
 //! Unsigned phase is a built-in fallback in which validators may submit a single page election,
@@ -411,6 +423,28 @@ impl<T: Config, Queued: Get<Phase<T>>, NotQueued: Get<Phase<T>>> Get<Phase<T>>
 	}
 }
 
+/// A [`Config::IsSignedDone`] that always reports the signed part as done: the election moves on
+/// after [`crate::types::Phase::SignedValidation`] as if there was no such hook.
+pub type SignedAlwaysDone = frame_support::traits::ConstBool<true>;
+
+/// A [`Config::IsSignedDone`] that runs the signed phase again if at least one submission was
+/// slashed since [`crate::types::Phase::Signed`] last started, and no solution is queued.
+///
+/// The number of times the signed phase starts again is not capped.
+pub struct RerunSignedIfSlashedAndNotQueuedOf<T>(core::marker::PhantomData<T>);
+
+impl<T: Config> Get<bool> for RerunSignedIfSlashedAndNotQueuedOf<T> {
+	fn get() -> bool {
+		// Also require that no submission is left unverified, so that the signed phase starts again
+		// with an empty queue. With a validation phase that covers the whole queue (see
+		// `signed::Pallet::min_signed_validation_phase`), this always holds once nothing is queued.
+		let rerun = T::Signed::slashed_in_signed_phase() &&
+			<T::Verifier as verifier::Verifier>::queued_score().is_none() &&
+			!T::Signed::has_leader(Pallet::<T>::round());
+		!rerun
+	}
+}
+
 /// Internal errors of the pallet. This is used in the implementation of [`ElectionProvider`].
 ///
 /// Note that this is different from [`pallet::Error`].
@@ -548,8 +582,9 @@ pub mod pallet {
 		type SignedPhase: Get<BlockNumberFor<Self>>;
 		/// Duration of the singed validation phase.
 		///
-		/// The duration of this should not be less than `T::Pages`, and there is no point in it
-		/// being more than `SignedPhase::MaxSubmission::get() * T::Pages`.
+		/// If the signed phase is used, this must be at least `Pages * (MaxSubmissions + 1)`, so
+		/// that every entry of a full queue can be verified, with one entry of slack. See
+		/// [`signed::Pallet::min_signed_validation_phase`].
 		#[pallet::constant]
 		type SignedValidationPhase: Get<BlockNumberFor<Self>>;
 
@@ -623,6 +658,15 @@ pub mod pallet {
 		///
 		/// Common implementation is [`ProceedRegardlessOf`] or [`RevertToSignedIfNotQueuedOf`].
 		type AreWeDone: Get<Phase<Self>>;
+
+		/// Whether the signed part of the election is done, asked at the end of
+		/// [`crate::types::Phase::SignedValidation`].
+		///
+		/// If `true`, the election moves on as without this hook: to the unsigned phase if there is
+		/// one, otherwise to [`Config::AreWeDone`]. If `false`, a new
+		/// [`crate::types::Phase::Signed`] of full length starts, on the same snapshot and in the
+		/// same round.
+		type IsSignedDone: Get<bool>;
 
 		/// The weight of the pallet.
 		type WeightInfo: WeightInfo;
@@ -1387,10 +1431,13 @@ impl<T: Config> Pallet<T> {
 				if x.is_zero() && T::Signed::has_leader(Self::round()) {
 					let weight = T::WeightInfo::per_block_start_signed_validation();
 					let exec: ExecuteFn = Box::new(move |meter: &mut WeightMeter| {
+						// move to `SignedValidation` first: if the verifier rejects the leader on
+						// `start`, the signed pallet then starts it again on the next entry, as in
+						// any other block of `SignedValidation`.
+						Self::phase_transition(next_phase);
 						// defensive: signed phase has just began, verifier should be in a clear
 						// state and ready to accept a solution.
 						let _ = T::Verifier::start().defensive();
-						Self::phase_transition(next_phase);
 						meter.consume(weight)
 					});
 					(weight, exec)
@@ -1429,6 +1476,10 @@ impl<T: Config> Pallet<T> {
 			log!(trace, "transitioning phase from {:?} to {:?}", from, to);
 		}
 		<CurrentPhase<T>>::put(to);
+
+		if to.is_signed() && !from.is_signed() {
+			T::Signed::on_signed_phase_start();
+		}
 	}
 
 	/// Perform all the basic checks that are independent of the snapshot. To be more specific,
@@ -1857,8 +1908,7 @@ where
 		whitelist!(who);
 
 		// Calculate deposit for worst-case scenario: full queue + all pages submitted.
-		// This accounts for the exponential deposit growth in GeometricDepositBase
-		// where deposit = base * (1 + increase_factor)^queue_len.
+		// This also covers a base deposit that grows with the queue length.
 		// We use maximum possible queue_len to ensure adequate funding regardless
 		// of queue state changes during benchmark execution.
 		let worst_case_deposit = {
@@ -2037,7 +2087,7 @@ mod phase_rotation {
 
 	#[test]
 	fn single_page() {
-		ExtBuilder::full()
+		ExtBuilder::full_single_submission()
 			.pages(1)
 			.election_start(13)
 			.fallback_mode(FallbackModes::Onchain)
@@ -2143,7 +2193,7 @@ mod phase_rotation {
 
 	#[test]
 	fn multi_page_2() {
-		ExtBuilder::full()
+		ExtBuilder::full_single_submission()
 			.pages(2)
 			.fallback_mode(FallbackModes::Onchain)
 			.election_start(12)
@@ -2256,7 +2306,7 @@ mod phase_rotation {
 
 	#[test]
 	fn multi_page_3() {
-		ExtBuilder::full()
+		ExtBuilder::full_single_submission()
 			.pages(3)
 			.fallback_mode(FallbackModes::Onchain)
 			.build_and_execute(|| {
@@ -2433,7 +2483,7 @@ mod phase_rotation {
 
 	#[test]
 	fn no_unsigned_phase() {
-		ExtBuilder::full()
+		ExtBuilder::full_single_submission()
 			.pages(3)
 			.unsigned_phase(0)
 			.election_start(16)
@@ -2760,7 +2810,7 @@ mod election_provider {
 	// basic scenario assessed.
 	#[test]
 	fn multi_page_elect_simple_works() {
-		ExtBuilder::full().build_and_execute(|| {
+		ExtBuilder::full_single_submission().build_and_execute(|| {
 			roll_to_signed_open();
 			assert!(MultiBlock::current_phase().is_signed());
 
@@ -2855,7 +2905,7 @@ mod election_provider {
 
 	#[test]
 	fn multi_page_elect_fast_track() {
-		ExtBuilder::full().build_and_execute(|| {
+		ExtBuilder::full_single_submission().build_and_execute(|| {
 			roll_to_signed_open();
 			let round = MultiBlock::round();
 			assert!(MultiBlock::current_phase().is_signed());
@@ -2914,7 +2964,7 @@ mod election_provider {
 
 	#[test]
 	fn elect_does_not_finish_without_call_of_page_0() {
-		ExtBuilder::full().build_and_execute(|| {
+		ExtBuilder::full_single_submission().build_and_execute(|| {
 			roll_to_signed_open();
 			assert!(MultiBlock::current_phase().is_signed());
 
@@ -3280,7 +3330,7 @@ mod manage_ops {
 	// This test is primarily checking the origin limits of this call, and will use scenario 2.
 	#[test]
 	fn force_rotate_round() {
-		ExtBuilder::full().build_and_execute(|| {
+		ExtBuilder::full_single_submission().build_and_execute(|| {
 			roll_to_signed_open();
 			let round = MultiBlock::round();
 			let paged =

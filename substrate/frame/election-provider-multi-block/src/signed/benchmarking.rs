@@ -151,29 +151,6 @@ mod benchmarks {
 	}
 
 	#[benchmark(pov_mode = Measured)]
-	fn bail() -> Result<(), BenchmarkError> {
-		CurrentPhase::<T>::put(Phase::Signed(T::SignedPhase::get() - One::one()));
-		let alice = crate::Pallet::<T>::funded_account("alice", 0);
-
-		// register alice
-		let score = ElectionScore::default();
-		Pallet::<T>::register(RawOrigin::Signed(alice.clone()).into(), score)?;
-
-		// submit all pages
-		for p in 0..T::Pages::get() {
-			let page = Some(Default::default());
-			Pallet::<T>::submit_page(RawOrigin::Signed(alice.clone()).into(), p, page)?;
-		}
-
-		#[block]
-		{
-			Pallet::<T>::bail(RawOrigin::Signed(alice).into())?;
-		}
-
-		Ok(())
-	}
-
-	#[benchmark(pov_mode = Measured)]
 	fn clear_old_round_data(p: Linear<1, { T::Pages::get() }>) -> Result<(), BenchmarkError> {
 		// set signed phase and alice ready to submit
 		CurrentPhase::<T>::put(Phase::Signed(T::SignedPhase::get() - One::one()));

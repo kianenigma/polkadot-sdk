@@ -75,7 +75,7 @@ export async function runPresetUntilLaunched(
 	});
 }
 
-export async function spawnMiner(): Promise<() => void> {
+export async function spawnMiner(extraArgs: string[] = []): Promise<() => void> {
 	logger.info(`Spawning miner in background`);
 
 	const logFile = createWriteStream(join(__dirname, "miner.log"), { flags: "a" });
@@ -88,6 +88,7 @@ export async function spawnMiner(): Promise<() => void> {
 			"monitor",
 			"--seed-or-path",
 			"//Bob",
+			...extraArgs,
 		],
 		{ stdio: "pipe", cwd: __dirname }
 	);

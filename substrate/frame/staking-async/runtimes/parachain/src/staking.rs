@@ -39,7 +39,6 @@ pub(crate) fn enable_dot_preset(fast: bool) {
 	MaxElectingVoters::set(&22_500);
 	TargetSnapshotPerBlock::set(&2000);
 	if !fast {
-		SignedValidationPhase::set(&(8 * Pages::get()));
 		SignedPhase::set(&(20 * MINUTES));
 	}
 }
@@ -50,7 +49,6 @@ pub(crate) fn enable_ksm_preset(fast: bool) {
 	MaxElectingVoters::set(&12_500);
 	TargetSnapshotPerBlock::set(&2500);
 	if !fast {
-		SignedValidationPhase::set(&(4 * Pages::get()));
 		SignedPhase::set(&(20 * MINUTES));
 	}
 }
@@ -82,13 +80,12 @@ parameter_types! {
 	/// better.
 	pub storage Pages: u32 = 4;
 
-	/// * Polkadot: 16 * 32 (512 blocks, 51.2m).
-	/// * Kusama: 8 * 16 (12 blocks, 12.8m).
+	/// `Pages * (MaxSubmissions + 1)`: enough to verify every entry of a full queue, with one entry
+	/// of slack. This is the shortest window the signed pallet accepts.
 	///
-	/// (MaxSubmissions * Pages) for both, enough to verify all solutions.
-	///
-	/// Reasoning: Less security needed in Kusama, to compensate for the shorter session duration.
-	pub storage SignedValidationPhase: u32 = Pages::get() * 2;
+	/// * dot preset: 32 * 9 (288 blocks, 28.8m).
+	/// * ksm preset: 16 * 9 (144 blocks, 14.4m).
+	pub storage SignedValidationPhase: u32 = Pages::get() * (MaxSubmissions::get() + 1);
 
 	/// * Polkadot: 200 blocks, 20m.
 	/// * Kusama: 100 blocks, 10m.
@@ -189,17 +186,16 @@ parameter_types! {
 	/// * Polkadot: 16
 	/// * Kusama: 8
 	///
-	/// Reasoning: This is double the capacity of verification. There is no point for someone to be
-	/// a submitter if they cannot be verified, yet, it is beneficial to act as a "reserve", in case
-	/// someone bails out last minute.
+	/// Reasoning: each invulnerable has a reserved slot, the rest are open to anyone. Every entry
+	/// of a full queue can be verified, see `SignedValidationPhase`.
 	pub MaxSubmissions: u32 = 8;
 
-	/// * Polkadot: Geometric progression with starting value 4 DOT, common factor 2. For 16
-	///   submissions, it will be [4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384,
-	///   32768, 65536, 131072]. Sum is `262140 DOT` for all 16 submissions.
-	/// * Kusama: Geometric progression with with starting value 0.1 KSM, common factor 4. For 8
-	///   submissions, values will be: `[0.1, 0.4, 1.6, 6.4, 25.6, 102.4, 409.6, 1638.4]`. Sum is
-	///   `2184.5 KSM` for all 8 submissions.
+	/// A flat deposit, the same for every submitter.
+	///
+	/// Reasoning: a deposit that grows with the number of registered submissions lets cheap
+	/// entries, which are refunded if never verified, raise the price for everyone after them. A
+	/// flat deposit is slashed in full for each false claim that is verified, which is what keeps
+	/// a full queue of false claims expensive.
 	pub DepositBase: Balance = 5 * UNITS;
 
 	/// * Polkadot: standard byte deposit configured in PAH.
@@ -214,15 +210,6 @@ parameter_types! {
 	///
 	/// Fixed deposit for invulnerable accounts.
 	pub InvulnerableDeposit: Balance = UNITS;
-
-	/// * Polkadot: 10% (more restrictive, don't bail!)
-	/// * Kusama: 25%
-	///
-	/// Reasoning: The weight/fee of the `bail` transaction is already assuming you delete all pages
-	/// of your solution while bailing, and charges you accordingly. So the chain is being
-	/// compensated. The risk would be for an attacker to submit a lot of high score pages, and bail
-	/// at the end to avoid getting slashed.
-	pub BailoutGraceRatio: Perbill = Perbill::from_percent(5);
 
 	/// * Polkadot: 100%
 	/// * Kusama: 100%
@@ -279,6 +266,7 @@ impl frame_election_provider_support::onchain::Config for OnChainConfig {
 
 impl multi_block::Config for Runtime {
 	type AreWeDone = multi_block::RevertToSignedIfNotQueuedOf<Self>;
+	type IsSignedDone = multi_block::RerunSignedIfSlashedAndNotQueuedOf<Self>;
 	type Pages = Pages;
 	type UnsignedPhase = UnsignedPhase;
 	type SignedPhase = SignedPhase;
@@ -314,7 +302,6 @@ parameter_types! {
 
 impl multi_block::signed::Config for Runtime {
 	type Currency = Balances;
-	type BailoutGraceRatio = BailoutGraceRatio;
 	type EjectGraceRatio = EjectGraceRatio;
 	type DepositBase = DepositBase;
 	type DepositPerPage = DepositPerPage;

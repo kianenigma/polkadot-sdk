@@ -405,6 +405,7 @@ impl multi_block::Config for Runtime {
 	type Verifier = MultiBlockVerifier;
 	type Signed = MultiBlockSigned;
 	type AreWeDone = multi_block::ProceedRegardlessOf<Self>;
+	type IsSignedDone = multi_block::SignedAlwaysDone;
 	type OnRoundRotation = multi_block::CleanRound<Self>;
 	type WeightInfo = super::weights::MultiBlockElectionWeightInfo;
 }
@@ -430,7 +431,9 @@ impl multi_block::unsigned::Config for Runtime {
 parameter_types! {
 	pub static DepositBase: Balance = 1;
 	pub static DepositPerPage: Balance = 1;
-	pub static MaxSubmissions: u32 = 2;
+	// one submission, so that `SignedValidationPhase` (2 * Pages) can verify every entry with one
+	// entry of slack.
+	pub static MaxSubmissions: u32 = 1;
 	pub static RewardBase: Balance = 5;
 	/// The DAP buffer account, used as the signed-phase reward pot.
 	pub SignedRewardPot: Option<AccountId> = Some(Dap::buffer_account());
@@ -439,7 +442,6 @@ parameter_types! {
 impl multi_block::signed::Config for Runtime {
 	type Currency = Balances;
 	type EjectGraceRatio = ();
-	type BailoutGraceRatio = ();
 	type InvulnerableDeposit = ();
 	type DepositBase = DepositBase;
 	type DepositPerPage = DepositPerPage;

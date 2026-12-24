@@ -351,7 +351,12 @@ impl<T: crate::Config> Phase<T> {
 			Self::SignedValidation(zero)
 				if zero == BlockNumberFor::<T>::zero() && Self::verifier_done() =>
 			{
-				if let Some(unsigned_duration) = T::UnsignedPhase::get().checked_sub(&One::one()) {
+				if !T::IsSignedDone::get() {
+					// run the signed phase again, on the same snapshot.
+					Self::Signed(T::SignedPhase::get().saturating_sub(One::one()))
+				} else if let Some(unsigned_duration) =
+					T::UnsignedPhase::get().checked_sub(&One::one())
+				{
 					Self::Unsigned(unsigned_duration)
 				} else {
 					Self::are_we_done()
@@ -361,7 +366,7 @@ impl<T: crate::Config> Phase<T> {
 				Self::SignedValidation(non_zero_left.saturating_sub(One::one()))
 			},
 
-			// unsigned phase -- at this phase we will
+			// unsigned phase
 			Self::Unsigned(zero) if zero == BlockNumberFor::<T>::zero() => Self::are_we_done(),
 			Self::Unsigned(non_zero_left) => {
 				Self::Unsigned(non_zero_left.defensive_saturating_sub(One::one()))
@@ -434,6 +439,13 @@ impl<T: crate::Config> Phase<T> {
 pub trait SignedInterface {
 	/// Returns `true` if there is a candidate solution to be verified.
 	fn has_leader(round: u32) -> bool;
+
+	/// Returns `true` if a submission was rejected, and so slashed, since [`Phase::Signed`] last
+	/// started.
+	fn slashed_in_signed_phase() -> bool;
+
+	/// Called when [`Phase::Signed`] starts, i.e. is entered from another phase.
+	fn on_signed_phase_start();
 }
 
 #[cfg(test)]

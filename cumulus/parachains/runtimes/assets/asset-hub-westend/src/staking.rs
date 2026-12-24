@@ -57,8 +57,9 @@ parameter_types! {
 		(1 * MINUTES)
 	);
 
-	/// validate up to 4 signed solution. Each solution.
-	pub storage SignedValidationPhase: u32 = prod_or_fast!(Pages::get() * 4, Pages::get());
+	/// Long enough to verify every entry of a full queue, with one entry of slack. This is the
+	/// shortest window the signed pallet accepts.
+	pub storage SignedValidationPhase: u32 = Pages::get() * (MaxSubmissions::get() + 1);
 
 	/// In each page, we may observe up to all of the validators.
 	pub MaxWinnersPerPage: u32 = MaxValidatorSet::get();
@@ -135,6 +136,9 @@ impl multi_block::Config for Runtime {
 	type Fallback = frame_election_provider_support::onchain::OnChainExecution<OnChainConfig>;
 	// Revert back to signed phase if nothing is submitted and queued, so we prolong the election.
 	type AreWeDone = multi_block::RevertToSignedIfNotQueuedOf<Self>;
+	// Run signed again if a submission was slashed and nothing is queued, rather than leaving the
+	// result to the unsigned phase.
+	type IsSignedDone = multi_block::RerunSignedIfSlashedAndNotQueuedOf<Self>;
 	type OnRoundRotation = multi_block::CleanRound<Self>;
 	type Signed = MultiBlockElectionSigned;
 	type WeightInfo = weights::pallet_election_provider_multi_block::WeightInfo<Runtime>;
@@ -149,19 +153,18 @@ impl multi_block::verifier::Config for Runtime {
 }
 
 parameter_types! {
-	pub BailoutGraceRatio: Perbill = Perbill::from_percent(50);
 	pub EjectGraceRatio: Perbill = Perbill::from_percent(50);
 	pub DepositBase: Balance = 5 * UNITS;
 	pub DepositPerPage: Balance = 1 * UNITS;
 	pub RewardBase: Balance = 10 * UNITS;
-	pub MaxSubmissions: u32 = 8;
+	/// Fewer in `fast-runtime`, to keep the validation window short.
+	pub MaxSubmissions: u32 = prod_or_fast!(8, 2);
 	/// The DAP buffer account, used as the signed-phase reward pot.
 	pub SignedRewardPot: Option<AccountId> = Some(Dap::buffer_account());
 }
 
 impl multi_block::signed::Config for Runtime {
 	type Currency = Balances;
-	type BailoutGraceRatio = BailoutGraceRatio;
 	type EjectGraceRatio = EjectGraceRatio;
 	type DepositBase = DepositBase;
 	type DepositPerPage = DepositPerPage;

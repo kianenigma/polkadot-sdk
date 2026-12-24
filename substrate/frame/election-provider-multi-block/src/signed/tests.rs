@@ -152,6 +152,30 @@ mod calls {
 	}
 
 	#[test]
+	fn cannot_register_a_claim_the_verifier_would_reject() {
+		ExtBuilder::signed().build_and_execute(|| {
+			// GIVEN a minimum score of 100.
+			roll_to_signed_open();
+			<VerifierPallet as Verifier>::set_minimum_score(score_from(100));
+
+			// WHEN claims at or below the minimum register
+			// THEN they are refused, and nothing is held.
+			assert_noop!(
+				SignedPallet::register(RuntimeOrigin::signed(99), score_from(99)),
+				Error::<T>::ScoreTooLow
+			);
+			assert_noop!(
+				SignedPallet::register(RuntimeOrigin::signed(99), score_from(100)),
+				Error::<T>::ScoreTooLow
+			);
+			assert_eq!(balances(99), (100, 0));
+
+			// AND a strictly better claim registers.
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(99), score_from(101)));
+		})
+	}
+
+	#[test]
 	fn page_submission_accumulates_fee() {
 		ExtBuilder::signed().build_and_execute(|| {
 			roll_to_signed_open();
@@ -362,36 +386,6 @@ mod calls {
 				]
 			));
 		})
-	}
-
-	#[test]
-	fn can_bail_at_a_cost() {
-		ExtBuilder::signed().build_and_execute(|| {
-			roll_to_signed_open();
-			assert_full_snapshot();
-
-			let score = ElectionScore { minimal_stake: 100, ..Default::default() };
-			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(99), score));
-			assert_eq!(balances(99), (95, 5));
-
-			// not submitted, cannot bailout.
-			assert_noop!(SignedPallet::bail(RuntimeOrigin::signed(999)), Error::<T>::NoSubmission);
-
-			// can bail.
-			assert_ok!(SignedPallet::bail(RuntimeOrigin::signed(99)));
-			// 20% of the deposit returned, which is 1, 4 is slashed.
-			assert_eq!(balances(99), (96, 0));
-			assert_no_data_for(0, 99);
-
-			assert_eq!(
-				signed_events(),
-				vec![
-					Event::Registered(0, 99, score),
-					Event::Slashed(0, 99, 4),
-					Event::Bailed(0, 99)
-				]
-			);
-		});
 	}
 
 	#[test]
@@ -802,10 +796,19 @@ mod e2e {
 			roll_to_signed_validation_open();
 
 			// 92 is slashed in 3 blocks, 999 becomes rewarded in 3 blocks, and 99 is discarded.
-			roll_next_and_phase_verifier(Phase::<T>::SignedValidation(5), Status::Ongoing(1));
-			roll_next_and_phase_verifier(Phase::<T>::SignedValidation(4), Status::Ongoing(0));
+			roll_next_and_phase_verifier(
+				Phase::<T>::SignedValidation(SignedValidationPhase::get() - 1),
+				Status::Ongoing(1),
+			);
+			roll_next_and_phase_verifier(
+				Phase::<T>::SignedValidation(SignedValidationPhase::get() - 2),
+				Status::Ongoing(0),
+			);
 			// Note `Ongoing(2)` -- verifier is signaled to continue.
-			roll_next_and_phase_verifier(Phase::<T>::SignedValidation(3), Status::Ongoing(2));
+			roll_next_and_phase_verifier(
+				Phase::<T>::SignedValidation(SignedValidationPhase::get() - 3),
+				Status::Ongoing(2),
+			);
 
 			// Check events after first solution (92) is rejected
 			assert_eq!(
@@ -828,9 +831,18 @@ mod e2e {
 				vec![99, 999]
 			);
 
-			roll_next_and_phase_verifier(Phase::<T>::SignedValidation(2), Status::Ongoing(1));
-			roll_next_and_phase_verifier(Phase::<T>::SignedValidation(1), Status::Ongoing(0));
-			roll_next_and_phase_verifier(Phase::<T>::SignedValidation(0), Status::Nothing);
+			roll_next_and_phase_verifier(
+				Phase::<T>::SignedValidation(SignedValidationPhase::get() - 4),
+				Status::Ongoing(1),
+			);
+			roll_next_and_phase_verifier(
+				Phase::<T>::SignedValidation(SignedValidationPhase::get() - 5),
+				Status::Ongoing(0),
+			);
+			roll_next_and_phase_verifier(
+				Phase::<T>::SignedValidation(SignedValidationPhase::get() - 6),
+				Status::Nothing,
+			);
 
 			// Check events after second solution (999) is accepted
 			assert_eq!(
@@ -1039,9 +1051,9 @@ mod e2e {
 			roll_to_signed_validation_open();
 
 			// The verification should proceed and treat the missing pages as empty
-			roll_next_and_phase_verifier(Phase::<T>::SignedValidation(5), Status::Ongoing(1));
-			roll_next_and_phase_verifier(Phase::<T>::SignedValidation(4), Status::Ongoing(0));
-			roll_next_and_phase_verifier(Phase::<T>::SignedValidation(3), Status::Nothing);
+			roll_next_and_phase_verifier(Phase::<T>::SignedValidation(SignedValidationPhase::get() - 1), Status::Ongoing(1));
+			roll_next_and_phase_verifier(Phase::<T>::SignedValidation(SignedValidationPhase::get() - 2), Status::Ongoing(0));
+			roll_next_and_phase_verifier(Phase::<T>::SignedValidation(SignedValidationPhase::get() - 3), Status::Nothing);
 
 			// Check only the events from this verification
 			assert_eq!(
@@ -1063,12 +1075,15 @@ mod e2e {
 		// signed validation phase, the verifier should stop and go back to idle when transitioning
 		// from signed validation to unsigned phase, while keeping not yet verified solutions.
 		// NOTE: the signed validation phase must be a multiple of the number of pages, which
-		// ensures that solutions cannot be halfway verified
+		// ensures that solutions cannot be halfway verified.
+		// NOTE: the window is shorter than what `integrity_test` accepts. This models a window
+		// that was shortened at runtime, e.g. through a storage parameter.
 		ExtBuilder::signed()
 			.pages(3)
 			.signed_validation_phase(3) // so that we can validate only one solution per validation phase
 			.unsigned_phase(3)
-			.build_and_execute(|| {
+			.build_unchecked()
+			.execute_with(|| {
 				roll_to_signed_open();
 
 				// Submit invalid solution with high score but no pages (will be slashed)
@@ -1169,13 +1184,16 @@ mod e2e {
 			});
 	}
 
+	// NOTE: the window is shorter than what `integrity_test` accepts. This models a window that
+	// was shortened at runtime, e.g. through a storage parameter.
 	#[test]
 	fn incomplete_signed_verification_1_solution_back_to_signed_then_done() {
 		ExtBuilder::signed()
 			.pages(3)
 			.signed_validation_phase(3)
 			.are_we_done(AreWeDoneModes::BackToSigned)
-			.build_and_execute(|| {
+			.build_unchecked()
+			.execute_with(|| {
 				roll_to_signed_open();
 
 				// submit a bad solution with junk in page 2
@@ -1272,7 +1290,8 @@ mod e2e {
 		// eventually accepts the final valid solution.
 		ExtBuilder::signed()
 			.max_signed_submissions(3)
-			.signed_validation_phase(9) // 3 solutions * 3 pages per solution = 9 blocks needed
+			// 3 solutions * 3 pages per solution = 9 blocks needed, plus one entry of slack.
+			.signed_validation_phase(12)
 			.build_and_execute(|| {
 				roll_to_signed_open();
 				assert_full_snapshot();
@@ -1314,10 +1333,19 @@ mod e2e {
 				// Move to verification phase
 				roll_to_signed_validation_open();
 
-				roll_next_and_phase_verifier(Phase::SignedValidation(8), Status::Ongoing(1));
-				roll_next_and_phase_verifier(Phase::SignedValidation(7), Status::Ongoing(0));
+				roll_next_and_phase_verifier(
+					Phase::SignedValidation(SignedValidationPhase::get() - 1),
+					Status::Ongoing(1),
+				);
+				roll_next_and_phase_verifier(
+					Phase::SignedValidation(SignedValidationPhase::get() - 2),
+					Status::Ongoing(0),
+				);
 				// Note `Status::Ongoing(2)` -- we are signaled to start again in then next block.
-				roll_next_and_phase_verifier(Phase::SignedValidation(6), Status::Ongoing(2));
+				roll_next_and_phase_verifier(
+					Phase::SignedValidation(SignedValidationPhase::get() - 3),
+					Status::Ongoing(2),
+				);
 
 				// Check events after first solution (91) is rejected
 				assert_eq!(
@@ -1337,10 +1365,19 @@ mod e2e {
 				// Verify first solution was slashed and removed
 				assert_eq!(Submissions::<Runtime>::submitters_count(current_round), 2);
 
-				roll_next_and_phase_verifier(Phase::SignedValidation(5), Status::Ongoing(1));
-				roll_next_and_phase_verifier(Phase::SignedValidation(4), Status::Ongoing(0));
+				roll_next_and_phase_verifier(
+					Phase::SignedValidation(SignedValidationPhase::get() - 4),
+					Status::Ongoing(1),
+				);
+				roll_next_and_phase_verifier(
+					Phase::SignedValidation(SignedValidationPhase::get() - 5),
+					Status::Ongoing(0),
+				);
 				// Note `Status::Ongoing(2)` -- we are signaled to start again in then next block.
-				roll_next_and_phase_verifier(Phase::SignedValidation(3), Status::Ongoing(2));
+				roll_next_and_phase_verifier(
+					Phase::SignedValidation(SignedValidationPhase::get() - 6),
+					Status::Ongoing(2),
+				);
 
 				// Check events after second solution (92) is rejected
 				assert_eq!(
@@ -1364,10 +1401,19 @@ mod e2e {
 				let leader = Submissions::<Runtime>::leader(current_round).unwrap();
 				assert_eq!(leader.0, 99);
 
-				// Process the final valid solution. We are done _exactly on time_.
-				roll_next_and_phase_verifier(Phase::SignedValidation(2), Status::Ongoing(1));
-				roll_next_and_phase_verifier(Phase::SignedValidation(1), Status::Ongoing(0));
-				roll_next_and_phase_verifier(Phase::SignedValidation(0), Status::Nothing);
+				// Process the final valid solution, with one entry of slack left.
+				roll_next_and_phase_verifier(
+					Phase::SignedValidation(SignedValidationPhase::get() - 7),
+					Status::Ongoing(1),
+				);
+				roll_next_and_phase_verifier(
+					Phase::SignedValidation(SignedValidationPhase::get() - 8),
+					Status::Ongoing(0),
+				);
+				roll_next_and_phase_verifier(
+					Phase::SignedValidation(SignedValidationPhase::get() - 9),
+					Status::Nothing,
+				);
 
 				// Check events after valid solution (99) is accepted
 				assert_eq!(
@@ -1383,7 +1429,10 @@ mod e2e {
 				// Check that all expected events were emitted in the correct order
 				assert_eq!(signed_events_since_last_call(), vec![Event::Rewarded(0, 99, 7)]);
 
-				// finally done
+				// the slack passes with nothing to verify, then we are done.
+				roll_next_and_phase_verifier(Phase::SignedValidation(2), Status::Nothing);
+				roll_next_and_phase_verifier(Phase::SignedValidation(1), Status::Nothing);
+				roll_next_and_phase_verifier(Phase::SignedValidation(0), Status::Nothing);
 				roll_next_and_phase_verifier(Phase::Done, Status::Nothing);
 				assert!(
 					verifier_events_since_last_call().is_empty(),
@@ -1677,7 +1726,10 @@ mod invulnerables {
 			assert_eq!(signed_events_since_last_call(), vec![Event::Rewarded(0, 98, 7)]);
 
 			// not relevant: signed will not start verification again
-			roll_next_and_phase_verifier(Phase::SignedValidation(2), Status::Nothing);
+			roll_next_and_phase_verifier(
+				Phase::SignedValidation(SignedValidationPhase::get() - 4),
+				Status::Nothing,
+			);
 			assert!(verifier_events_since_last_call().is_empty());
 
 			// fast-forward to round being over
@@ -1772,11 +1824,6 @@ mod invulnerables {
 			// THEN only the base charged at registration is held, with no per-page part.
 			assert_eq!(Submissions::<Runtime>::metadata_of(0, 99).unwrap().deposit, 5);
 			assert_eq!(balances(99), (95, 5));
-
-			// AND bailing settles exactly that deposit of 5: `BailoutGraceRatio` (20%) returns 1,
-			// the other 4 are slashed.
-			assert_ok!(SignedPallet::bail(RuntimeOrigin::signed(99)));
-			assert_eq!(balances(99), (96, 0));
 		});
 	}
 
@@ -1900,6 +1947,546 @@ mod invulnerables {
 	}
 }
 
+mod signed_rerun {
+	use super::*;
+
+	/// Register a claim above any real solution, with no pages: it is verified and slashed.
+	fn register_false_claim(who: AccountId) {
+		let mut score = mine_full_solution().unwrap().score;
+		score.minimal_stake *= 2;
+		assert_ok!(SignedPallet::register(RuntimeOrigin::signed(who), score));
+	}
+
+	/// Roll from the signed phase to the phase after its `SignedValidation`.
+	fn roll_past_signed_validation() {
+		let Phase::Signed(left) = MultiBlock::current_phase() else {
+			panic!("expected the signed phase, got {:?}", MultiBlock::current_phase())
+		};
+		roll_to(System::block_number() + left + 1 + SignedValidationPhase::get() + 1);
+		assert!(!matches!(MultiBlock::current_phase(), Phase::SignedValidation(_)));
+	}
+
+	fn assert_signed_starts_clean() {
+		let round = MultiBlock::round();
+		assert_eq!(MultiBlock::current_phase(), Phase::Signed(SignedPhase::get() - 1));
+		assert!(Submissions::<Runtime>::leaderboard(round).is_empty());
+		assert_eq!(Submissions::<Runtime>::metadata_iter(round).count(), 0);
+		assert_eq!(Submissions::<Runtime>::submissions_iter(round).count(), 0);
+		assert_eq!(VerifierPallet::status(), Status::Nothing);
+		assert_eq!(VerifierPallet::queued_score(), None);
+		// the snapshot of the round is kept.
+		assert_full_snapshot();
+	}
+
+	#[test]
+	fn signed_always_done_proceeds_to_unsigned_after_a_slash() {
+		ExtBuilder::full()
+			.is_signed_done(IsSignedDoneModes::Always)
+			.build_and_execute(|| {
+				// GIVEN a signed phase in which a false claim is slashed, and nothing is queued
+				roll_to_signed_open();
+				register_false_claim(99);
+
+				// WHEN the validation ends
+				roll_past_signed_validation();
+
+				// THEN we move on to the unsigned phase, as before.
+				assert_eq!(MultiBlock::current_phase(), Phase::Unsigned(UnsignedPhase::get() - 1));
+				assert!(signed_events().contains(&SignedEvent::Slashed(0, 99, 5)));
+			})
+	}
+
+	#[test]
+	fn reruns_signed_after_a_slash_with_nothing_queued() {
+		ExtBuilder::full()
+			.is_signed_done(IsSignedDoneModes::Rerun)
+			.build_and_execute(|| {
+				// GIVEN a signed phase in which a false claim is slashed, and nothing is queued
+				roll_to_signed_open();
+				register_false_claim(99);
+
+				// WHEN the validation ends
+				roll_past_signed_validation();
+
+				// THEN a clean signed phase of full length starts again, in the same round.
+				assert_signed_starts_clean();
+				assert_eq!(MultiBlock::round(), 0);
+				assert!(signed_events().contains(&SignedEvent::Slashed(0, 99, 5)));
+				assert!(multi_block_events().contains(&crate::Event::PhaseTransitioned {
+					from: Phase::SignedValidation(0),
+					to: Phase::Signed(SignedPhase::get() - 1),
+				}));
+			})
+	}
+
+	#[test]
+	fn reruns_several_times_then_a_valid_solution_wins() {
+		ExtBuilder::full()
+			.is_signed_done(IsSignedDoneModes::Rerun)
+			.build_and_execute(|| {
+				// GIVEN two signed phases in a row with only a false claim
+				roll_to_signed_open();
+				register_false_claim(91);
+				roll_past_signed_validation();
+				assert_signed_starts_clean();
+
+				register_false_claim(92);
+				roll_past_signed_validation();
+				assert_signed_starts_clean();
+
+				// WHEN the third signed phase has a false claim and a valid solution
+				register_false_claim(93);
+				let solution = mine_full_solution().unwrap();
+				load_signed_for_verification(99, solution.clone());
+				roll_past_signed_validation();
+
+				// THEN the valid solution is queued and rewarded, and we move on to unsigned, still
+				// in the same round.
+				assert_eq!(MultiBlock::current_phase(), Phase::Unsigned(UnsignedPhase::get() - 1));
+				assert_eq!(VerifierPallet::queued_score(), Some(solution.score));
+				assert_eq!(MultiBlock::round(), 0);
+				let slashed = signed_events()
+					.into_iter()
+					.filter(|e| matches!(e, SignedEvent::Slashed(..)))
+					.collect::<Vec<_>>();
+				assert_eq!(
+					slashed,
+					vec![
+						SignedEvent::Slashed(0, 91, 5),
+						SignedEvent::Slashed(0, 92, 5),
+						SignedEvent::Slashed(0, 93, 5)
+					]
+				);
+				assert!(signed_events().contains(&SignedEvent::Rewarded(0, 99, 7)));
+			})
+	}
+
+	#[test]
+	fn false_claim_cannot_block_an_equal_valid_claim() {
+		ExtBuilder::full().build_and_execute(|| {
+			// GIVEN a false claim of exactly the score of the valid solution, registered first
+			roll_to_signed_open();
+			let solution = mine_full_solution().unwrap();
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(91), solution.score));
+
+			// WHEN the valid solution registers with the same claim
+			load_signed_for_verification(99, solution.clone());
+			roll_past_signed_validation();
+
+			// THEN the false claim is verified first and slashed, and the valid one still wins.
+			assert!(signed_events().contains(&SignedEvent::Slashed(0, 91, 5)));
+			assert!(signed_events().contains(&SignedEvent::Rewarded(0, 99, 7)));
+			assert_eq!(VerifierPallet::queued_score(), Some(solution.score));
+		})
+	}
+
+	#[test]
+	fn no_rerun_if_nothing_was_slashed() {
+		ExtBuilder::full()
+			.is_signed_done(IsSignedDoneModes::Rerun)
+			.build_and_execute(|| {
+				// GIVEN a signed phase with no submissions
+				roll_to_signed_open();
+
+				// WHEN the validation ends
+				roll_past_signed_validation();
+
+				// THEN we move on to unsigned.
+				assert_eq!(MultiBlock::current_phase(), Phase::Unsigned(UnsignedPhase::get() - 1));
+			})
+	}
+
+	#[test]
+	fn slashes_before_signed_restarted_do_not_count() {
+		ExtBuilder::full()
+			.is_signed_done(IsSignedDoneModes::Rerun)
+			.build_and_execute(|| {
+				// GIVEN a slash, after which signed starts again
+				roll_to_signed_open();
+				register_false_claim(99);
+				roll_past_signed_validation();
+				assert_signed_starts_clean();
+
+				// WHEN no one registers in the new signed phase
+				roll_past_signed_validation();
+
+				// THEN we move on to unsigned.
+				assert_eq!(MultiBlock::current_phase(), Phase::Unsigned(UnsignedPhase::get() - 1));
+			})
+	}
+
+	#[test]
+	fn no_rerun_if_a_solution_is_queued() {
+		ExtBuilder::full()
+			.is_signed_done(IsSignedDoneModes::Rerun)
+			.build_and_execute(|| {
+				// GIVEN a false claim above a valid solution
+				roll_to_signed_open();
+				register_false_claim(91);
+				load_signed_for_verification(99, mine_full_solution().unwrap());
+
+				// WHEN the validation ends
+				roll_past_signed_validation();
+
+				// THEN the false claim is slashed, the solution is queued, and we move on.
+				assert!(signed_events().contains(&SignedEvent::Slashed(0, 91, 5)));
+				assert!(VerifierPallet::queued_score().is_some());
+				assert_eq!(MultiBlock::current_phase(), Phase::Unsigned(UnsignedPhase::get() - 1));
+			})
+	}
+
+	#[test]
+	fn reruns_without_an_unsigned_phase() {
+		ExtBuilder::signed()
+			.is_signed_done(IsSignedDoneModes::Rerun)
+			.build_and_execute(|| {
+				// GIVEN no unsigned phase, and a slash
+				roll_to_signed_open();
+				register_false_claim(99);
+
+				// WHEN the validation ends
+				roll_past_signed_validation();
+
+				// THEN signed reruns, rather than asking `AreWeDone`.
+				assert_signed_starts_clean();
+			})
+	}
+
+	#[test]
+	fn are_we_done_after_unsigned_is_unchanged() {
+		ExtBuilder::full()
+			.is_signed_done(IsSignedDoneModes::Rerun)
+			.are_we_done(AreWeDoneModes::BackToSigned)
+			.build_and_execute(|| {
+				// GIVEN a signed phase with no submissions, so no rerun
+				roll_to_signed_open();
+				roll_past_signed_validation();
+				assert_eq!(MultiBlock::current_phase(), Phase::Unsigned(UnsignedPhase::get() - 1));
+
+				// WHEN the unsigned phase ends with nothing queued
+				roll_to_last_unsigned();
+
+				// THEN `AreWeDone` sends us back to signed, as before, in the same round.
+				roll_next_and_phase(Phase::Signed(SignedPhase::get() - 1));
+				assert_eq!(MultiBlock::round(), 0);
+			})
+	}
+}
+
+mod validation_window {
+	use super::*;
+
+	#[test]
+	#[should_panic(
+		expected = "SignedValidationPhase must be at least Pages * (MaxSubmissions + 1)"
+	)]
+	fn window_that_only_fits_a_full_queue_is_rejected() {
+		// 3 pages and 3 submissions: 9 blocks fit a full queue exactly, with no slack.
+		ExtBuilder::signed()
+			.pages(3)
+			.max_signed_submissions(3)
+			.signed_validation_phase(9)
+			.build_and_execute(|| {})
+	}
+
+	#[test]
+	fn instant_rejection_when_signed_ends_moves_on_to_the_next_entry() {
+		ExtBuilder::signed().build_and_execute(|| {
+			// GIVEN two registered entries
+			roll_to_signed_open();
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(99), score_from(100)));
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(999), score_from(90)));
+			let _ = signed_events_since_last_call();
+
+			// AND a minimum score, set after they registered, that both fail.
+			<VerifierPallet as Verifier>::set_minimum_score(score_from(100));
+
+			// WHEN the signed phase ends, and the verifier is started on the best entry
+			let Phase::Signed(left) = MultiBlock::current_phase() else { unreachable!() };
+			roll_to(System::block_number() + left + 1);
+			assert_eq!(
+				MultiBlock::current_phase(),
+				Phase::SignedValidation(SignedValidationPhase::get())
+			);
+
+			// THEN the best entry is rejected on start, and the verifier moves on to the next
+			// entry, which is rejected on start too, as in any other block of the validation.
+			assert_eq!(
+				signed_events_since_last_call(),
+				vec![SignedEvent::Slashed(0, 99, 5), SignedEvent::Slashed(0, 999, 5)]
+			);
+			assert!(Submissions::<Runtime>::leaderboard(0).is_empty());
+			assert_eq!(VerifierPallet::status(), Status::Nothing);
+		})
+	}
+
+	#[test]
+	fn window_with_one_entry_of_slack_is_accepted() {
+		ExtBuilder::signed()
+			.pages(3)
+			.max_signed_submissions(3)
+			.signed_validation_phase(12)
+			.build_and_execute(|| {
+				assert_eq!(SignedPallet::min_signed_validation_phase(), 12);
+			})
+	}
+}
+
+mod reserved_slots {
+	use super::*;
+
+	fn set_invulnerables(who: Vec<AccountId>) {
+		assert_ok!(SignedPallet::set_invulnerables(RuntimeOrigin::root(), who));
+	}
+
+	fn leaderboard() -> Vec<(AccountId, ElectionScore)> {
+		Submissions::<Runtime>::leaderboard(0).into_inner()
+	}
+
+	#[test]
+	fn vulnerable_entries_are_limited_to_the_vulnerable_slots() {
+		ExtBuilder::signed().max_signed_submissions(3).build_and_execute(|| {
+			// GIVEN 3 slots and one invulnerable that has not registered, so 2 vulnerable slots.
+			roll_to_signed_open();
+			set_invulnerables(vec![99]);
+
+			// WHEN 2 vulnerable entries register
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(91), score_from(100)));
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(92), score_from(110)));
+
+			// THEN a third, weaker vulnerable entry is refused although the queue has room.
+			assert_noop!(
+				SignedPallet::register(RuntimeOrigin::signed(93), score_from(90)),
+				Error::<T>::QueueFull
+			);
+
+			// AND the invulnerable can still register, with any claim, ejecting no one.
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(99), score_from(1)));
+			assert_eq!(
+				leaderboard(),
+				vec![(99, score_from(1)), (91, score_from(100)), (92, score_from(110))]
+			);
+			assert!(!signed_events().iter().any(|e| matches!(e, SignedEvent::Ejected(..))));
+		})
+	}
+
+	#[test]
+	fn invulnerable_never_ejects() {
+		ExtBuilder::signed().max_signed_submissions(3).build_and_execute(|| {
+			// GIVEN 2 invulnerables, so 1 vulnerable slot, which is taken.
+			roll_to_signed_open();
+			set_invulnerables(vec![98, 99]);
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(91), score_from(100)));
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(98), score_from(50)));
+
+			// WHEN the other invulnerable registers a better claim than the vulnerable entry
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(99), score_from(200)));
+
+			// THEN the vulnerable entry stays.
+			assert_eq!(
+				leaderboard(),
+				vec![(98, score_from(50)), (91, score_from(100)), (99, score_from(200))]
+			);
+			assert!(!signed_events().iter().any(|e| matches!(e, SignedEvent::Ejected(..))));
+		})
+	}
+
+	#[test]
+	fn strictly_better_vulnerable_claim_ejects_only_the_weakest_vulnerable_entry() {
+		ExtBuilder::signed().max_signed_submissions(3).build_and_execute(|| {
+			// GIVEN the vulnerable slots are full, and the invulnerable holds the weakest claim.
+			roll_to_signed_open();
+			set_invulnerables(vec![99]);
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(99), score_from(10)));
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(91), score_from(100)));
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(92), score_from(110)));
+
+			// WHEN a strictly better vulnerable claim registers
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(93), score_from(101)));
+
+			// THEN the weakest vulnerable entry is ejected, not the invulnerable.
+			assert_eq!(
+				leaderboard(),
+				vec![(99, score_from(10)), (93, score_from(101)), (92, score_from(110))]
+			);
+			assert_no_data_for(0, 91);
+			assert!(signed_events().contains(&SignedEvent::Ejected(0, 91)));
+		})
+	}
+
+	#[test]
+	fn equal_claim_never_ejects() {
+		ExtBuilder::signed().max_signed_submissions(3).build_and_execute(|| {
+			// GIVEN a full queue whose two weakest entries claim the same score.
+			roll_to_signed_open();
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(91), score_from(100)));
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(92), score_from(100)));
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(93), score_from(120)));
+			let before = leaderboard();
+
+			// WHEN another entry claims that same score
+			// THEN it is refused, and no one is ejected.
+			assert_noop!(
+				SignedPallet::register(RuntimeOrigin::signed(94), score_from(100)),
+				Error::<T>::QueueFull
+			);
+			assert_eq!(leaderboard(), before);
+
+			// AND a claim equal to a stronger entry ejects only the weakest, as it is strictly
+			// better than it.
+			assert_ok!(SignedPallet::register(RuntimeOrigin::signed(94), score_from(120)));
+			assert_eq!(
+				leaderboard(),
+				vec![(91, score_from(100)), (94, score_from(120)), (93, score_from(120))]
+			);
+			assert!(signed_events().contains(&SignedEvent::Ejected(0, 92)));
+		})
+	}
+
+	#[test]
+	fn equal_claim_is_inserted_below_all_existing_equal_claims() {
+		ExtBuilder::signed()
+			.max_signed_submissions(5)
+			.signed_validation_phase(18)
+			.build_and_execute(|| {
+				roll_to_signed_open();
+				// GIVEN three entries with the same claim, and one above and below them.
+				assert_ok!(SignedPallet::register(RuntimeOrigin::signed(91), score_from(50)));
+				assert_ok!(SignedPallet::register(RuntimeOrigin::signed(92), score_from(150)));
+				assert_ok!(SignedPallet::register(RuntimeOrigin::signed(93), score_from(100)));
+				assert_ok!(SignedPallet::register(RuntimeOrigin::signed(94), score_from(100)));
+				assert_ok!(SignedPallet::register(RuntimeOrigin::signed(95), score_from(100)));
+
+				// THEN the equal claims are ordered oldest first, i.e. the oldest is verified
+				// first.
+				assert_eq!(
+					leaderboard(),
+					vec![
+						(91, score_from(50)),
+						(95, score_from(100)),
+						(94, score_from(100)),
+						(93, score_from(100)),
+						(92, score_from(150)),
+					]
+				);
+			})
+	}
+
+	/// Exhaustively register every sequence of up to 6 claims (scores 1 to 3, vulnerable or the one
+	/// invulnerable) into 4 slots, and check the queue rules after each call.
+	#[test]
+	fn exhaustive_registration_sequences_follow_the_queue_rules() {
+		const INVULNERABLE: AccountId = 99;
+		const DEPTH: usize = 6;
+
+		fn is_vulnerable(who: &AccountId) -> bool {
+			*who != INVULNERABLE
+		}
+
+		fn explore(depth: usize, next_vulnerable: AccountId, order: &mut Vec<AccountId>) -> u32 {
+			if depth == DEPTH {
+				return 0;
+			}
+			let mut calls = 0;
+			let inv_registered = order.contains(&INVULNERABLE);
+			for score in 1..=3u128 {
+				for who in [next_vulnerable, INVULNERABLE] {
+					if who == INVULNERABLE && inv_registered {
+						continue;
+					}
+					calls += 1;
+					let before = leaderboard();
+					let vulnerable_before = before.iter().filter(|(x, _)| is_vulnerable(x)).count();
+					let weakest_vulnerable = before.iter().find(|(x, _)| is_vulnerable(x)).cloned();
+					let claim = score_from(score);
+
+					frame_support::hypothetically!({
+						let result = SignedPallet::register(RuntimeOrigin::signed(who), claim);
+						let after = leaderboard();
+						let vulnerable_slots = SignedPallet::vulnerable_slots() as usize;
+
+						if !is_vulnerable(&who) {
+							// an invulnerable always registers, and never ejects.
+							assert!(result.is_ok());
+							assert_eq!(after.len(), before.len() + 1);
+						} else if vulnerable_before < vulnerable_slots {
+							// room left: no ejection.
+							assert!(result.is_ok());
+							assert_eq!(after.len(), before.len() + 1);
+						} else {
+							let (weakest, weakest_score) = weakest_vulnerable.clone().unwrap();
+							if claim.strict_better(weakest_score) {
+								// ejects exactly the weakest vulnerable entry.
+								assert!(result.is_ok());
+								assert_eq!(after.len(), before.len());
+								assert!(!after.iter().any(|(x, _)| *x == weakest));
+							} else {
+								assert_noop!(
+									SignedPallet::register(RuntimeOrigin::signed(who), claim),
+									Error::<T>::QueueFull
+								);
+								assert_eq!(after, before);
+							}
+						}
+
+						// vulnerable entries never exceed the vulnerable slots, and invulnerables
+						// are never ejected.
+						assert!(
+							after.iter().filter(|(x, _)| is_vulnerable(x)).count() <=
+								vulnerable_slots
+						);
+						if inv_registered {
+							assert!(after.iter().any(|(x, _)| *x == INVULNERABLE));
+						}
+
+						if result.is_ok() {
+							order.push(who);
+							// sorted by claim, and among equal claims the older entry is above.
+							let seq = |x: &AccountId| order.iter().position(|y| y == x).unwrap();
+							for pair in after.windows(2) {
+								let ((a, sa), (b, sb)) = (&pair[0], &pair[1]);
+								assert!(sa <= sb);
+								if sa == sb {
+									assert!(seq(a) > seq(b));
+								}
+							}
+							let next = if is_vulnerable(&who) {
+								next_vulnerable + 1
+							} else {
+								next_vulnerable
+							};
+							calls += explore(depth + 1, next, order);
+							order.pop();
+						}
+					});
+				}
+			}
+			calls
+		}
+
+		ExtBuilder::signed()
+			.max_signed_submissions(4)
+			.signed_validation_phase(15)
+			.build_and_execute(|| {
+				roll_to_signed_open();
+				set_invulnerables(vec![INVULNERABLE]);
+				let calls = explore(0, 91, &mut vec![]);
+				assert!(calls > 4_000, "explored only {calls} calls");
+			})
+	}
+
+	#[test]
+	fn invulnerables_cannot_exceed_max_submissions() {
+		ExtBuilder::signed().max_signed_submissions(3).build_and_execute(|| {
+			assert_noop!(
+				SignedPallet::set_invulnerables(RuntimeOrigin::root(), vec![96, 97, 98, 99]),
+				Error::<T>::TooManyInvulnerables
+			);
+			assert_ok!(SignedPallet::set_invulnerables(RuntimeOrigin::root(), vec![97, 98, 99]));
+		})
+	}
+}
+
 mod defensive_tests {
 	use super::*;
 
@@ -1933,8 +2520,14 @@ mod defensive_tests {
 
 			// verify 2 of the pages.
 			roll_to_signed_validation_open();
-			roll_next_and_phase_verifier(Phase::SignedValidation(5), Status::Ongoing(1));
-			roll_next_and_phase_verifier(Phase::SignedValidation(4), Status::Ongoing(0));
+			roll_next_and_phase_verifier(
+				Phase::SignedValidation(SignedValidationPhase::get() - 1),
+				Status::Ongoing(1),
+			);
+			roll_next_and_phase_verifier(
+				Phase::SignedValidation(SignedValidationPhase::get() - 2),
+				Status::Ongoing(0),
+			);
 
 			// Delete the score storage
 			let full_key = crate::signed::pallet::SortedScores::<Runtime>::hashed_key_for(
@@ -1943,7 +2536,7 @@ mod defensive_tests {
 			unhashed::kill(&full_key);
 
 			// Complete verification - this should trigger score unavailable detection
-			roll_next_and_phase(Phase::SignedValidation(3));
+			roll_next_and_phase(Phase::SignedValidation(SignedValidationPhase::get() - 3));
 		});
 	}
 
@@ -2214,7 +2807,10 @@ mod issuance {
 			let _ = signed_events_since_last_call();
 			let _ = verifier_events_since_last_call();
 
-			roll_next_and_phase_verifier(Phase::SignedValidation(2), Status::Nothing);
+			roll_next_and_phase_verifier(
+				Phase::SignedValidation(SignedValidationPhase::get() - 4),
+				Status::Nothing,
+			);
 			let _ = verifier_events_since_last_call();
 
 			roll_to_done();
