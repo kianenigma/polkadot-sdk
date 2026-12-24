@@ -732,7 +732,7 @@ pub fn roll_to_done() {
 ///
 /// This is intentionally made private and should not be exposed to tests. They should use other
 /// helper functions that impose some checks.
-pub fn roll_next() {
+fn roll_next() {
 	let now = System::block_number();
 	roll_to(now + 1);
 }

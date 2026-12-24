@@ -1987,9 +1987,12 @@ mod validation_window {
 			<VerifierPallet as Verifier>::set_minimum_score(score_from(100));
 
 			// WHEN the signed phase ends, and the verifier is started on the best entry
-			while !matches!(MultiBlock::current_phase(), Phase::SignedValidation(_)) {
-				roll_next();
-			}
+			let Phase::Signed(left) = MultiBlock::current_phase() else { unreachable!() };
+			roll_to(System::block_number() + left + 1);
+			assert_eq!(
+				MultiBlock::current_phase(),
+				Phase::SignedValidation(SignedValidationPhase::get())
+			);
 
 			// THEN the best entry is rejected on start, and the verifier moves on to the next
 			// entry, which is rejected on start too, as in any other block of the validation.
