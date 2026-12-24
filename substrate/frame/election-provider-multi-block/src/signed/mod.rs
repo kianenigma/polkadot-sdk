@@ -642,15 +642,16 @@ pub mod pallet {
 			debug_assert!(!SubmissionMetadataStorage::<T>::contains_key(round, who));
 
 			let claim = metadata.claimed_score;
+			let invulnerables = Invulnerables::<T>::get();
+			let is_public = |x: &T::AccountId| !invulnerables.contains(x);
 			let mut maybe_ejected = None;
-			if !Pallet::<T>::is_invulnerable(who) {
-				let public_count =
-					sorted_scores.iter().filter(|(x, _)| !Pallet::<T>::is_invulnerable(x)).count();
+			if is_public(who) {
+				let public_count = sorted_scores.iter().filter(|(x, _)| is_public(x)).count();
 				if public_count >= Pallet::<T>::public_slots() as usize {
 					// The weakest public entry is the first one, as the list is sorted ascending.
 					let weakest_idx = sorted_scores
 						.iter()
-						.position(|(x, _)| !Pallet::<T>::is_invulnerable(x))
+						.position(|(x, _)| is_public(x))
 						.ok_or(Error::<T>::QueueFull)?;
 					ensure!(
 						claim.strict_better(sorted_scores[weakest_idx].1),
