@@ -612,14 +612,11 @@ pub mod pallet {
 		///
 		/// Registration can only happen for the current round.
 		///
-		/// Registration fails if the account is already registered, or if `who` is not an
-		/// invulnerable, all vulnerable slots (see [`Pallet::vulnerable_slots`]) are taken, and the
-		/// claim is not strictly better than the weakest vulnerable entry. In the latter case the
-		/// weakest vulnerable entry is ejected. Invulnerables never eject anyone, and are never
-		/// ejected.
-		///
 		/// A claim equal to existing claims is placed below all of them, so that among equal
 		/// claims the oldest is verified first.
+		///
+		/// An invulnerable always fits in its reserved slot, and never ejects anyone. See
+		/// [`Self::insert_vulnerable`] for everyone else.
 		///
 		/// Returns `true` if an entry was ejected.
 		fn try_register(
@@ -639,56 +636,93 @@ pub mod pallet {
 			ensure!(!sorted_scores.iter().any(|(x, _)| x == who), Error::<T>::Duplicate);
 			debug_assert!(!SubmissionMetadataStorage::<T>::contains_key(round, who));
 
-			let claim = metadata.claimed_score;
 			let invulnerables = Invulnerables::<T>::get();
-			let vulnerable = |x: &T::AccountId| !invulnerables.contains(x);
-			let mut maybe_ejected = None;
-			if vulnerable(who) {
-				let vulnerable_count = sorted_scores.iter().filter(|(x, _)| vulnerable(x)).count();
-				if vulnerable_count >= Pallet::<T>::vulnerable_slots() as usize {
-					// The weakest vulnerable entry is the first one, as the list is sorted
-					// ascending.
-					let weakest_idx = sorted_scores
-						.iter()
-						.position(|(x, _)| vulnerable(x))
-						.ok_or(Error::<T>::QueueFull)?;
-					ensure!(
-						claim.strict_better(sorted_scores[weakest_idx].1),
-						Error::<T>::QueueFull
-					);
-					maybe_ejected = Some(sorted_scores.remove(weakest_idx).0);
-				}
-			}
-
-			// insert below all entries with an equal claim.
-			let insert_idx = sorted_scores.partition_point(|(_, score)| *score < claim);
-			sorted_scores
-				.try_insert(insert_idx, (who.clone(), claim))
-				.map_err(|_| Error::<T>::QueueFull)?;
+			let claim = metadata.claimed_score;
+			let maybe_ejected = if invulnerables.contains(who) {
+				Self::insert_invulnerable(&mut sorted_scores, who, claim)?;
+				None
+			} else {
+				Self::insert_vulnerable(&mut sorted_scores, &invulnerables, who, claim)?
+			};
 
 			let did_eject = maybe_ejected.is_some();
-			if let Some(discarded) = maybe_ejected {
-				let maybe_metadata =
-					SubmissionMetadataStorage::<T>::take(round, &discarded).defensive();
-				// Note: safe to remove unbounded, as at most `Pages` pages are stored.
-				let _r = SubmissionStorage::<T>::clear_prefix((round, &discarded), u32::MAX, None);
-				debug_assert!(_r.unique <= T::Pages::get());
-
-				if let Some(metadata) = maybe_metadata {
-					Pallet::<T>::settle_deposit(
-						round,
-						&discarded,
-						metadata.deposit,
-						T::EjectGraceRatio::get(),
-					);
-				}
-
-				Pallet::<T>::deposit_event(Event::<T>::Ejected(round, discarded));
+			if let Some(ejected) = maybe_ejected {
+				Self::eject(round, ejected);
 			}
 
 			SortedScores::<T>::insert(round, sorted_scores);
 			SubmissionMetadataStorage::<T>::insert(round, who, metadata);
 			Ok(did_eject)
+		}
+
+		/// Insert the claim of an invulnerable. It has a reserved slot, so it never ejects anyone.
+		fn insert_invulnerable(
+			sorted_scores: &mut BoundedVec<(T::AccountId, ElectionScore), T::MaxSubmissions>,
+			who: &T::AccountId,
+			claim: ElectionScore,
+		) -> DispatchResult {
+			Self::insert_sorted(sorted_scores, who, claim)
+		}
+
+		/// Insert the claim of an account that is not in [`Invulnerables`] (a _vulnerable_ entry).
+		///
+		/// Vulnerable entries take at most [`Pallet::vulnerable_slots`] slots. If they are all
+		/// taken, the claim must be strictly better than the weakest vulnerable entry, which is
+		/// then removed and returned, to be ejected. Otherwise this fails with `QueueFull`.
+		fn insert_vulnerable(
+			sorted_scores: &mut BoundedVec<(T::AccountId, ElectionScore), T::MaxSubmissions>,
+			invulnerables: &[T::AccountId],
+			who: &T::AccountId,
+			claim: ElectionScore,
+		) -> Result<Option<T::AccountId>, DispatchError> {
+			let vulnerable = |x: &T::AccountId| !invulnerables.contains(x);
+			let vulnerable_count = sorted_scores.iter().filter(|(x, _)| vulnerable(x)).count();
+
+			let maybe_ejected = if vulnerable_count < Pallet::<T>::vulnerable_slots() as usize {
+				None
+			} else {
+				// the weakest vulnerable entry is the first one, as the list is sorted ascending.
+				let weakest_idx = sorted_scores
+					.iter()
+					.position(|(x, _)| vulnerable(x))
+					.ok_or(Error::<T>::QueueFull)?;
+				ensure!(claim.strict_better(sorted_scores[weakest_idx].1), Error::<T>::QueueFull);
+				Some(sorted_scores.remove(weakest_idx).0)
+			};
+
+			Self::insert_sorted(sorted_scores, who, claim)?;
+			Ok(maybe_ejected)
+		}
+
+		/// Insert `claim` below all entries with an equal claim: first come, first served.
+		fn insert_sorted(
+			sorted_scores: &mut BoundedVec<(T::AccountId, ElectionScore), T::MaxSubmissions>,
+			who: &T::AccountId,
+			claim: ElectionScore,
+		) -> DispatchResult {
+			let insert_idx = sorted_scores.partition_point(|(_, score)| *score < claim);
+			sorted_scores
+				.try_insert(insert_idx, (who.clone(), claim))
+				.map_err(|_| Error::<T>::QueueFull.into())
+		}
+
+		/// Remove the data of an ejected entry, and settle its deposit.
+		fn eject(round: u32, ejected: T::AccountId) {
+			let maybe_metadata = SubmissionMetadataStorage::<T>::take(round, &ejected).defensive();
+			// Note: safe to remove unbounded, as at most `Pages` pages are stored.
+			let _r = SubmissionStorage::<T>::clear_prefix((round, &ejected), u32::MAX, None);
+			debug_assert!(_r.unique <= T::Pages::get());
+
+			if let Some(metadata) = maybe_metadata {
+				Pallet::<T>::settle_deposit(
+					round,
+					&ejected,
+					metadata.deposit,
+					T::EjectGraceRatio::get(),
+				);
+			}
+
+			Pallet::<T>::deposit_event(Event::<T>::Ejected(round, ejected));
 		}
 
 		/// Submit a page of `solution` to the `page` index of `who`'s submission.
