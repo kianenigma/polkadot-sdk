@@ -63,8 +63,11 @@
 //! `window` blocks. Over a period of `t` blocks a lane therefore passes at most
 //! `cap * (1 + t / window)`. Rounding is always against the flow, and does not add up over time.
 //!
-//! Amounts are in the units of whatever flows through the lane. This pallet never converts
-//! between lanes and never reads a price, so that it keeps working when a price is wrong. Lanes
+//! Amounts are in the units of whatever flows through the lane, e.g. DOT for a DOT lane. This
+//! pallet never converts them into a common unit such as USD, because that would need a price,
+//! e.g. from an oracle. A wrong price, whether manipulated, stale or misreported, is one of the
+//! failures a limit is meant to bound: a lending market that values collateral at a wrong price
+//! lends against it, and a limit counted in USD at that same price would let it through. Lanes
 //! can have different amount types, as long as each converts into [`Config::Balance`].
 //!
 //! Only the limited direction is counted. Value flowing the other way does not give capacity
