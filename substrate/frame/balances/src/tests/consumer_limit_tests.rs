@@ -35,7 +35,7 @@ const ID_1: LockIdentifier = *b"1       ";
 fn with_many_references(f: impl Fn() -> AccountData<u64>) {
 	ExtBuilder::default().monied(true).build_and_execute_with(|| {
 		Balances::make_free_balance_be(&1, 100);
-		let max: u32 = <Test as frame_system::Config>::MaxConsumers::get();
+		let max: u32 = <Test as frame_system::Config>::MaxEvictable::get();
 		for _ in 0..max * 2 {
 			assert_ok!(System::add_test_consumer(&1));
 		}

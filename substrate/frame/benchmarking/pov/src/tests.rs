@@ -214,7 +214,7 @@ mod mock {
 		type SystemWeightInfo = ();
 		type SS58Prefix = ();
 		type OnSetCode = ();
-		type MaxConsumers = frame_support::traits::ConstU32<16>;
+		type MaxEvictable = frame_support::traits::ConstU32<16>;
 	}
 
 	impl crate::Config for Test {

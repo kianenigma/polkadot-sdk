@@ -108,7 +108,7 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 	pub(super) fn has_room_for_assets(who: &T::AccountId, amount: u32) -> bool {
 		let evictable = frame_system::Pallet::<T>::references(who)
 			.count_kind(|kind| matches!(kind, ReferenceKind::Evictable));
-		evictable.saturating_add(amount) <= T::MaxConsumers::get() &&
+		evictable.saturating_add(amount) <= T::MaxEvictable::get() &&
 			frame_system::Pallet::<T>::can_add_reference(who, ReferenceReason::<I>::Asset)
 	}
 

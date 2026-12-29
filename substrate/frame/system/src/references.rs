@@ -470,7 +470,7 @@ impl<T: Config> Pallet<T> {
 				return Err(DispatchError::Other("the account refuses evictable references"));
 			}
 			let total = references.count_kind(|kind| matches!(kind, ReferenceKind::Evictable));
-			if total >= T::MaxConsumers::get() {
+			if total >= T::MaxEvictable::get() {
 				return Err(DispatchError::TooManyConsumers);
 			}
 		}
@@ -844,7 +844,7 @@ mod tests {
 	fn evictable_references_are_limited() {
 		new_test_ext().execute_with(|| {
 			assert_ok!(System::add_reference(&ALICE, Balance));
-			let max: u32 = <Test as Config>::MaxConsumers::get();
+			let max: u32 = <Test as Config>::MaxEvictable::get();
 			for _ in 0..max {
 				assert_ok!(System::add_reference(&ALICE, Asset));
 			}

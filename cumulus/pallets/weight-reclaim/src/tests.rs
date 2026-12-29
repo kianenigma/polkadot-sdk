@@ -178,7 +178,7 @@ impl crate::WeightInfo for MockWeightInfo {
 impl frame_system::Config for Test {
 	type Block = Block;
 	type AccountData = ();
-	type MaxConsumers = frame_support::traits::ConstU32<3>;
+	type MaxEvictable = frame_support::traits::ConstU32<3>;
 	type ExtensionsWeightInfo = MockWeightInfo;
 }
 

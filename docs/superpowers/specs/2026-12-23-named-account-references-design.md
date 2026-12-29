@@ -131,7 +131,7 @@ These are all kinds of references, and there are no others:
 - **`Blocking`**: the account or the chain needs the account to exist, like for a hold, a lock or session
   keys. There is no limit, since there is at most one for each reason.
 - **`Evictable`**: anyone can place it on the account, like the balance of a non-sufficient asset. The
-  number is limited by `MaxConsumers`, which now only applies to these.
+  number is limited by `MaxEvictable`, which was called `MaxConsumers` and applied to everything.
 
 ### Rules
 
@@ -332,4 +332,3 @@ migration over all accounts.
    its own change of reference counting (`ensure_upgraded`). On 2026-12-22, there were 205 of them on
    Asset Hub Polkadot, and 38,775 on Asset Hub Kusama. Removing the support first needs
    `Balances::upgrade_accounts` for these, which anyone can call.
-4. **Does `MaxConsumers` need a new name**, now that it only limits `Evictable` references?

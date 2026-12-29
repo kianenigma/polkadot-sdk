@@ -357,7 +357,7 @@ pub mod pallet {
 			type Hashing = sp_runtime::traits::BlakeTwo256;
 			type AccountId = u64;
 			type Lookup = sp_runtime::traits::IdentityLookup<Self::AccountId>;
-			type MaxConsumers = frame_support::traits::ConstU32<16>;
+			type MaxEvictable = frame_support::traits::ConstU32<16>;
 			type AccountData = ();
 			type OnNewAccount = ();
 			type OnKilledAccount = ();
@@ -425,7 +425,7 @@ pub mod pallet {
 
 			/// The maximum number of evictable references on a single account. Using 128 as
 			/// default.
-			type MaxConsumers = frame_support::traits::ConstU32<128>;
+			type MaxEvictable = frame_support::traits::ConstU32<128>;
 
 			/// The default data to be stored in an account.
 			type AccountData = ();
@@ -705,7 +705,7 @@ pub mod pallet {
 		/// never prevents any other kind of reference.
 		///
 		/// [`Evictable`]: frame_support::traits::ReferenceKind::Evictable
-		type MaxConsumers: Get<u32>;
+		type MaxEvictable: Get<u32>;
 
 		/// All migrations that should run in the next runtime upgrade.
 		///

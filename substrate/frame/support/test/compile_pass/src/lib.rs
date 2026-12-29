@@ -74,7 +74,7 @@ impl frame_system::Config for Runtime {
 	type OnNewAccount = ();
 	type OnKilledAccount = ();
 	type OnSetCode = ();
-	type MaxConsumers = ConstU32<16>;
+	type MaxEvictable = ConstU32<16>;
 	type SystemWeightInfo = ();
 	type SS58Prefix = ConstU16<0>;
 }

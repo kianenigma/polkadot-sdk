@@ -164,7 +164,7 @@ impl frame_system::Config for Runtime {
 	type Version = Version;
 	type AccountData = pallet_balances::AccountData<Balance>;
 	type SS58Prefix = SS58Prefix;
-	type MaxConsumers = frame_support::traits::ConstU32<16>;
+	type MaxEvictable = frame_support::traits::ConstU32<16>;
 }
 
 impl<C> frame_system::offchain::CreateTransactionBase<C> for Runtime

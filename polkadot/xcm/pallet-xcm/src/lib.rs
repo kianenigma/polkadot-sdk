@@ -47,7 +47,7 @@
 //!
 //! A `pallet_assets` account for a non-sufficient asset normally costs the holder a
 //! `frame_system` consumer reference, of which an account has at most
-//! `frame_system::Config::MaxConsumers`. Once the trap account holds that many distinct
+//! `frame_system::Config::MaxEvictable`. Once the trap account holds that many distinct
 //! non-sufficient assets, it cannot receive another one: such a trapped asset is burned, recorded
 //! as a trap of its own (the assets trapped alongside it stay claimable) and reported by
 //! [`Event::AssetsTrapFailed`]; its trap only becomes claimable once the trap account is funded
@@ -409,7 +409,7 @@ pub mod pallet {
 		/// A trapped asset the account cannot receive is burned, still recorded for the origin
 		/// and reported through [`Event::AssetsTrapFailed`]. This can happen for an asset with no
 		/// matching `AssetTransactor`, or a non-sufficient `pallet_assets` asset once the account
-		/// already holds `frame_system::Config::MaxConsumers` distinct ones. Issuers of
+		/// already holds `frame_system::Config::MaxEvictable` distinct ones. Issuers of
 		/// non-sufficient assets avoid the latter by creating the trap account's asset account
 		/// with a deposit once, through `pallet_assets::Pallet::touch_other(asset,
 		/// trap_account)`, so the asset can be trapped and claimed indefinitely.
@@ -1030,8 +1030,8 @@ pub mod pallet {
 		StorageValue<_, VersionMigrationStage, OptionQuery>;
 
 	#[derive(Clone, Encode, Decode, Eq, PartialEq, Ord, PartialOrd, TypeInfo, MaxEncodedLen)]
-	#[scale_info(skip_type_params(MaxConsumers))]
-	pub struct RemoteLockedFungibleRecord<ConsumerIdentifier, MaxConsumers: Get<u32>> {
+	#[scale_info(skip_type_params(MaxEvictable))]
+	pub struct RemoteLockedFungibleRecord<ConsumerIdentifier, MaxEvictable: Get<u32>> {
 		/// Total amount of the asset held by the remote lock.
 		pub amount: u128,
 		/// The owner of the locked asset.
@@ -1041,10 +1041,10 @@ pub mod pallet {
 		/// Local consumers of the remote lock with a consumer identifier and the amount
 		/// of fungible asset every consumer holds.
 		/// Every consumer can hold up to total amount of the remote lock.
-		pub consumers: BoundedVec<(ConsumerIdentifier, u128), MaxConsumers>,
+		pub consumers: BoundedVec<(ConsumerIdentifier, u128), MaxEvictable>,
 	}
 
-	impl<LockId, MaxConsumers: Get<u32>> RemoteLockedFungibleRecord<LockId, MaxConsumers> {
+	impl<LockId, MaxEvictable: Get<u32>> RemoteLockedFungibleRecord<LockId, MaxEvictable> {
 		/// Amount of the remote lock in use by consumers.
 		/// Returns `None` if the remote lock has no consumers.
 		pub fn amount_held(&self) -> Option<u128> {

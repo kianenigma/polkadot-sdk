@@ -955,7 +955,7 @@ mod tests {
 		type SS58Prefix = ();
 		type OnSetCode = ();
 		type ReferenceNaming = (Crowdloan,);
-		type MaxConsumers = frame_support::traits::ConstU32<16>;
+		type MaxEvictable = frame_support::traits::ConstU32<16>;
 	}
 
 	#[derive_impl(pallet_balances::config_preludes::TestDefaultConfig)]

@@ -76,7 +76,7 @@ impl frame_system::Config for Runtime {
 	type Block = Block;
 	type RuntimeEvent = RuntimeEvent;
 	type DbWeight = RocksDbWeight;
-	type MaxConsumers = ConstU32<16>;
+	type MaxEvictable = ConstU32<16>;
 }
 
 impl Config for Runtime {

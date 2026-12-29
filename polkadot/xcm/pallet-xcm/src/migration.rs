@@ -149,8 +149,8 @@ pub mod data {
 	}
 
 	/// Implementation of `NeedsMigration` for `RemoteLockedFungibles` data.
-	impl<ConsumerIdentifier, MaxConsumers: Get<u32>> NeedsMigration
-		for RemoteLockedFungibleRecord<ConsumerIdentifier, MaxConsumers>
+	impl<ConsumerIdentifier, MaxEvictable: Get<u32>> NeedsMigration
+		for RemoteLockedFungibleRecord<ConsumerIdentifier, MaxEvictable>
 	{
 		type MigratedData = Self;
 

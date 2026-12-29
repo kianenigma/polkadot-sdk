@@ -234,7 +234,7 @@ impl frame_system::Config for Runtime {
 	type SS58Prefix = SS58Prefix;
 	type OnSetCode = cumulus_pallet_parachain_system::ParachainSetCode<Self>;
 	// Everyone pays the fee for what they send, and nothing else is affected by it.
-	type MaxConsumers = frame_support::traits::ConstU32<{ u32::MAX }>;
+	type MaxEvictable = frame_support::traits::ConstU32<{ u32::MAX }>;
 	type ReferenceNaming = (
 		Balances,
 		Assets,

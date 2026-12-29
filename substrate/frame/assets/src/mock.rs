@@ -51,7 +51,7 @@ parameter_types! {
 impl frame_system::Config for Test {
 	type Block = Block;
 	type AccountData = pallet_balances::AccountData<u64>;
-	type MaxConsumers = MaxAssets;
+	type MaxEvictable = MaxAssets;
 	type ReferenceNaming = (Balances, Assets);
 }
 
