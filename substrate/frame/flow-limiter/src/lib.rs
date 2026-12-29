@@ -58,10 +58,22 @@
 //!
 //! ## Limits
 //!
-//! Each lane has its own leaky bucket, see [`LaneState`]. A [`Limit`] is a `cap` and a `window`:
-//! at most `cap` can flow at once, and used capacity comes back linearly, all of it within
-//! `window` blocks. Over a period of `t` blocks a lane therefore passes at most
-//! `cap * (1 + t / window)`. Rounding is always against the flow, and does not add up over time.
+//! A lane's [`LaneLimit`] is one or more windows and a [`Mode`]. Each window is a [`Limit`], a
+//! `cap` and a `window`: at most `cap` can flow at once, and used capacity comes back linearly,
+//! all of it within `window` blocks. Over a period of `t` blocks a window therefore passes at most
+//! `cap * (1 + t / window)`. Rounding is always against the flow, and does not add up over time,
+//! see [`Bucket`].
+//!
+//! A single [`FlowLimit::note`] checks every window of the lane, and passes only if the amount fits
+//! in all of them. So "at most 10k a day, 50k a week and 250k a month" is one lane with three
+//! windows, and the pallet that moves the value calls `note` once.
+//!
+//! What a lane does when it fills up depends on its [`Mode`]:
+//!
+//! - [`Mode::Leaky`]: it refuses what does not fit, and recovers on its own as capacity comes back.
+//! - [`Mode::Breaker`]: the same, and once a note fills any window to a set share of its cap, the
+//!   lane trips and refuses everything until [`Config::ResetOrigin`] resets it with
+//!   [`Pallet::reset`]. Only notes that went through can trip it, see [`Mode::Breaker`].
 //!
 //! Amounts are in the units of whatever flows through the lane, e.g. DOT for a DOT lane. This
 //! pallet never converts them into a common unit such as USD, because that would need a price,
@@ -73,32 +85,31 @@
 //! Only the limited direction is counted. Value flowing the other way does not give capacity
 //! back.
 //!
-//! A lane without a limit is not limited and not tracked. [`Config::AdminOrigin`] sets and
-//! removes limits with [`Pallet::set_limit`]. A cap of zero closes the lane.
+//! A lane without a limit is not limited and not tracked, and noting it logs a warning.
+//! [`Config::AdminOrigin`] sets and removes limits with [`Pallet::set_limit`]. A cap of zero closes
+//! the lane.
 //!
 //! ## At the limit
 //!
-//! [`FlowLimit::note`] returns [`Error::LimitReached`] and changes nothing. What happens next is
-//! up to the caller. A call normally fails with this error, which shows up as the system pallet's
-//! `ExtrinsicFailed` event. This pallet cannot deposit its own event for it, since the failed
-//! call's changes are rolled back, events included.
+//! [`FlowLimit::note`] returns [`Error::LimitReached`] or [`Error::Tripped`] and changes nothing.
+//! What happens next is up to the caller. A call normally fails with this error, which shows up as
+//! the system pallet's `ExtrinsicFailed` event. This pallet cannot deposit its own event for it,
+//! since the failed call's changes are rolled back, events included, so it logs a warning instead.
+//! A lane that trips does so on a note that went through, so [`Event::Tripped`] is kept.
 
 #![cfg_attr(not(feature = "std"), no_std)]
 
 extern crate alloc;
 
 use alloc::boxed::Box;
-use codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use frame_support::{pallet_prelude::*, traits::FlowLimit};
-use scale_info::TypeInfo;
-use sp_runtime::{
-	helpers_128bit::multiply_by_rational_with_rounding,
-	traits::{AtLeast32BitUnsigned, BlockNumberProvider, Zero},
-	Rounding, SaturatedConversion,
-};
+use sp_runtime::traits::{AtLeast32BitUnsigned, BlockNumberProvider};
 
 #[cfg(test)]
 mod tests;
+mod types;
+
+pub use types::{Bucket, LaneLimit, LaneState, Limit, Mode, Refused};
 
 pub use pallet::*;
 
@@ -108,98 +119,13 @@ const LOG_TARGET: &str = "runtime::flow-limiter";
 pub type BlockNumberOf<T> =
 	<<T as Config>::BlockNumberProvider as BlockNumberProvider>::BlockNumber;
 
-/// [`Limit`] with the types of the runtime.
-pub type LimitOf<T> = Limit<<T as Config>::Balance, BlockNumberOf<T>>;
+/// [`LaneLimit`] with the types of the runtime.
+pub type LaneLimitOf<T> =
+	LaneLimit<<T as Config>::Balance, BlockNumberOf<T>, <T as Config>::MaxWindows>;
 
 /// [`LaneState`] with the types of the runtime.
-pub type LaneStateOf<T> = LaneState<<T as Config>::Balance, BlockNumberOf<T>>;
-
-/// The limit of a lane.
-#[derive(
-	Encode,
-	Decode,
-	DecodeWithMemTracking,
-	MaxEncodedLen,
-	TypeInfo,
-	Clone,
-	Copy,
-	PartialEq,
-	Eq,
-	Debug,
-)]
-pub struct Limit<Balance, BlockNumber> {
-	/// The most that can flow through the lane at once.
-	pub cap: Balance,
-	/// The number of blocks in which a fully used lane becomes fully available again.
-	pub window: BlockNumber,
-}
-
-/// The limit of a lane and how much of it is used.
-///
-/// What is in use at block `now` is [`Self::noted`] minus what came back since [`Self::since`],
-/// which is `cap * (now - since) / window` rounded down. [`Self::since`] only moves when the lane
-/// is found empty, so this rounding happens once on the whole period and does not add up, however
-/// often the lane is used.
-#[derive(Encode, Decode, MaxEncodedLen, TypeInfo, Clone, Copy, PartialEq, Eq, Debug)]
-pub struct LaneState<Balance, BlockNumber> {
-	/// The limit of the lane.
-	pub limit: Limit<Balance, BlockNumber>,
-	/// Everything that was noted since [`Self::since`].
-	pub noted: Balance,
-	/// The block in which the lane was last found empty.
-	pub since: BlockNumber,
-}
-
-impl<Balance: AtLeast32BitUnsigned + Copy, BlockNumber: AtLeast32BitUnsigned + Copy>
-	LaneState<Balance, BlockNumber>
-{
-	/// A lane with `limit` that is empty at `now`.
-	pub fn new(limit: Limit<Balance, BlockNumber>, now: BlockNumber) -> Self {
-		Self { limit, noted: Zero::zero(), since: now }
-	}
-
-	/// How much of [`Limit::cap`] is in use at `now`.
-	pub fn used(&self, now: BlockNumber) -> Balance {
-		let elapsed = now.saturating_sub(self.since);
-		// `None` is a result that does not fit in 128 bits, which is more than can be in use.
-		let back = multiply_by_rational_with_rounding(
-			self.limit.cap.saturated_into(),
-			elapsed.saturated_into(),
-			self.limit.window.saturated_into(),
-			Rounding::Down,
-		)
-		.map_or_else(Balance::max_value, |back| back.saturated_into());
-		self.noted.saturating_sub(back)
-	}
-
-	/// Note `amount` at `now`. Fails, without changing anything, if `amount` does not fit in what
-	/// is left of [`Limit::cap`].
-	pub fn try_note(&mut self, now: BlockNumber, amount: Balance) -> Result<(), ()> {
-		let used = self.used(now);
-		let new_used = used.checked_add(&amount).ok_or(())?;
-		if new_used > self.limit.cap {
-			return Err(());
-		}
-
-		match self.noted.checked_add(&amount) {
-			Some(noted) if !used.is_zero() => self.noted = noted,
-			// The lane is empty, so nothing is lost by counting from `now`. This is also the way
-			// out if `noted` overflows, at the cost of one more rounding.
-			_ => {
-				self.noted = new_used;
-				self.since = now;
-			},
-		}
-		Ok(())
-	}
-
-	/// Replace the limit at `now`, keeping what is in use.
-	pub fn set_limit(&mut self, now: BlockNumber, limit: Limit<Balance, BlockNumber>) {
-		self.noted = self.used(now);
-		self.since = now;
-		self.limit = limit;
-	}
-}
+pub type LaneStateOf<T> =
+	LaneState<<T as Config>::Balance, BlockNumberOf<T>, <T as Config>::MaxWindows>;
 
 #[frame_support::pallet]
 pub mod pallet {
@@ -225,8 +151,15 @@ pub mod pallet {
 		/// neither stall nor speed up.
 		type BlockNumberProvider: BlockNumberProvider;
 
+		/// The most windows a lane's limit can have.
+		#[pallet::constant]
+		type MaxWindows: Get<u32>;
+
 		/// The origin that can set and remove limits.
 		type AdminOrigin: EnsureOrigin<Self::RuntimeOrigin>;
+
+		/// The origin that can reset a lane, which untrips it, see [`Mode::Breaker`].
+		type ResetOrigin: EnsureOrigin<Self::RuntimeOrigin>;
 	}
 
 	/// The lanes that have a limit.
@@ -237,41 +170,56 @@ pub mod pallet {
 	#[pallet::generate_deposit(pub(super) fn deposit_event)]
 	pub enum Event<T: Config> {
 		/// The limit of a lane was set, or removed if `limit` is `None`.
-		LimitSet { lane: T::RuntimeFlowLane, limit: Option<LimitOf<T>> },
+		LimitSet { lane: T::RuntimeFlowLane, limit: Option<LaneLimitOf<T>> },
+		/// A note filled a window of a [`Mode::Breaker`] lane, which now refuses everything.
+		Tripped { lane: T::RuntimeFlowLane },
+		/// A lane was reset: it is no longer tripped, and every window is empty.
+		Reset { lane: T::RuntimeFlowLane },
 	}
 
 	#[pallet::error]
 	pub enum Error<T> {
-		/// The amount does not fit in what is left of the lane's limit.
+		/// The amount does not fit in what is left of a window of the lane.
 		LimitReached,
+		/// The lane is tripped and refuses everything until it is reset.
+		Tripped,
+		/// A limit needs at least one window.
+		NoWindows,
 		/// The window of a limit cannot be zero.
 		ZeroWindow,
+		/// The lane has no limit.
+		NoLimit,
 	}
 
 	#[pallet::call]
 	impl<T: Config> Pallet<T> {
 		/// Set the limit of `lane`, or remove it with `None`.
 		///
-		/// Setting a new limit on a lane keeps what is already used of it.
+		/// A window of the same length as one of the old limit keeps what is in use of it, and
+		/// whether the lane is tripped is kept.
 		#[pallet::call_index(0)]
 		#[pallet::weight(T::DbWeight::get().reads_writes(1, 1))]
 		pub fn set_limit(
 			origin: OriginFor<T>,
 			lane: Box<T::RuntimeFlowLane>,
-			limit: Option<LimitOf<T>>,
+			limit: Option<LaneLimitOf<T>>,
 		) -> DispatchResult {
 			T::AdminOrigin::ensure_origin(origin)?;
 
-			match limit {
+			match &limit {
 				Some(limit) => {
-					ensure!(!limit.window.is_zero(), Error::<T>::ZeroWindow);
+					ensure!(!limit.windows.is_empty(), Error::<T>::NoWindows);
+					ensure!(
+						limit.windows.iter().all(|w| !w.window.is_zero()),
+						Error::<T>::ZeroWindow
+					);
 					let now = T::BlockNumberProvider::current_block_number();
 					let state = match Lanes::<T>::get(&*lane) {
 						Some(mut state) => {
-							state.set_limit(now, limit);
+							state.set_limit(now, limit.clone());
 							state
 						},
-						None => LaneState::new(limit, now),
+						None => LaneState::new(limit.clone(), now),
 					};
 					Lanes::<T>::insert(&*lane, state);
 				},
@@ -279,6 +227,20 @@ pub mod pallet {
 			}
 
 			Self::deposit_event(Event::LimitSet { lane: *lane, limit });
+			Ok(())
+		}
+
+		/// Reset `lane`: untrip it and empty every window.
+		#[pallet::call_index(1)]
+		#[pallet::weight(T::DbWeight::get().reads_writes(1, 1))]
+		pub fn reset(origin: OriginFor<T>, lane: Box<T::RuntimeFlowLane>) -> DispatchResult {
+			T::ResetOrigin::ensure_origin(origin)?;
+
+			let mut state = Lanes::<T>::get(&*lane).ok_or(Error::<T>::NoLimit)?;
+			state.reset(T::BlockNumberProvider::current_block_number());
+			Lanes::<T>::insert(&*lane, state);
+
+			Self::deposit_event(Event::Reset { lane: *lane });
 			Ok(())
 		}
 	}
@@ -293,11 +255,21 @@ pub mod pallet {
 				return Ok(());
 			};
 
-			state
+			let tripped = state
 				.try_note(T::BlockNumberProvider::current_block_number(), amount)
-				.map_err(|()| Error::<T>::LimitReached)?;
+				.map_err(|refused| {
+					// The caller fails and rolls back, so this log is the only trace here.
+					log::warn!(target: LOG_TARGET, "{amount:?} refused on lane {lane:?}: {refused:?}");
+					match refused {
+						Refused::LimitReached => Error::<T>::LimitReached,
+						Refused::Tripped => Error::<T>::Tripped,
+					}
+				})?;
 
 			Lanes::<T>::insert(&lane, state);
+			if tripped {
+				Self::deposit_event(Event::Tripped { lane });
+			}
 			Ok(())
 		}
 	}

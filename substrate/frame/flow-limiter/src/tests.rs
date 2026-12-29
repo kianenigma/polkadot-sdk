@@ -15,11 +15,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Tests of the math of [`LaneState`].
+//! Tests of the math of [`Bucket`] and [`LaneState`].
 
-use crate::{LaneState, Limit};
+use crate::{Bucket, LaneLimit, LaneState, Limit, Mode, Refused};
+use frame_support::{traits::ConstU32, BoundedVec};
+use sp_runtime::Perbill;
 
-type State = LaneState<u128, u32>;
+type State = Bucket<u128, u32>;
 
 fn lane(cap: u128, window: u32) -> State {
 	State::new(Limit { cap, window }, 0)
@@ -176,21 +178,66 @@ fn big_numbers_do_not_overflow() {
 	assert_eq!(state.used(3), 0);
 }
 
+type Lane = LaneState<u128, u32, ConstU32<3>>;
+
+fn limit(windows: &[(u128, u32)], mode: Mode) -> LaneLimit<u128, u32, ConstU32<3>> {
+	let windows = windows.iter().map(|&(cap, window)| Limit { cap, window }).collect::<Vec<_>>();
+	LaneLimit { windows: BoundedVec::truncate_from(windows), mode }
+}
+
 #[test]
 fn a_new_limit_keeps_what_is_in_use() {
 	// Given
-	let mut state = lane(100, 10);
-	assert_eq!(state.try_note(0, 100), Ok(()));
+	let mut lane = Lane::new(limit(&[(100, 10)], Mode::Leaky), 0);
+	assert_eq!(lane.try_note(0, 100), Ok(false));
 
 	// When: half is back, and the cap is lowered below what is in use.
-	state.set_limit(5, Limit { cap: 20, window: 10 });
+	lane.set_limit(5, limit(&[(20, 10)], Mode::Leaky));
 
 	// Then: nothing passes until what is in use is below the new cap.
-	assert_eq!(state.used(5), 50);
-	assert_eq!(state.try_note(5, 1), Err(()));
-	assert_eq!(state.used(20), 20);
-	assert_eq!(state.try_note(20, 1), Err(()));
-	assert_eq!(state.try_note(21, 1), Ok(()));
+	assert_eq!(lane.buckets[0].used(5), 50);
+	assert_eq!(lane.try_note(5, 1), Err(Refused::LimitReached));
+	assert_eq!(lane.buckets[0].used(20), 20);
+	assert_eq!(lane.try_note(20, 1), Err(Refused::LimitReached));
+	assert_eq!(lane.try_note(21, 1), Ok(false));
+}
+
+#[test]
+fn a_note_must_fit_in_every_window() {
+	// Given: 10 per 10 blocks and 15 per 100 blocks.
+	let mut lane = Lane::new(limit(&[(10, 10), (15, 100)], Mode::Leaky), 0);
+
+	// When
+	assert_eq!(lane.try_note(0, 10), Ok(false));
+
+	// Then: after 10 blocks the short window is empty, while the long one gave back 1 of 10.
+	assert_eq!(lane.try_note(10, 7), Err(Refused::LimitReached));
+	assert_eq!(lane.try_note(10, 6), Ok(false));
+	assert_eq!(lane.buckets[0].used(10), 6);
+	assert_eq!(lane.buckets[1].used(10), 15);
+}
+
+#[test]
+fn a_breaker_trips_on_what_it_lets_through_and_stays_tripped() {
+	// Given: trips at half of the cap.
+	let mut lane =
+		Lane::new(limit(&[(100, 10)], Mode::Breaker { trip_at: Perbill::from_percent(50) }), 0);
+
+	// When: a note that does not fit is refused, and does not trip it.
+	assert_eq!(lane.try_note(0, 101), Err(Refused::LimitReached));
+	assert!(!lane.tripped);
+
+	// Then: one that fills half of the cap trips it, and it stays tripped after recovering.
+	assert_eq!(lane.try_note(0, 49), Ok(false));
+	assert_eq!(lane.try_note(0, 1), Ok(true));
+	assert_eq!(lane.try_note(1_000, 1), Err(Refused::Tripped));
+
+	// When
+	lane.reset(1_000);
+
+	// Then
+	assert!(!lane.tripped);
+	assert_eq!(lane.try_note(1_000, 49), Ok(false));
 }
 
 #[test]

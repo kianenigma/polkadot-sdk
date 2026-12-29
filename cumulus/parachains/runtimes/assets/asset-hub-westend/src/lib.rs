@@ -1789,7 +1789,10 @@ impl pallet_flow_limiter::Config for Runtime {
 	// Relay chain blocks: this chain's own block time can change, and a stalled chain should not
 	// stop limits from recovering.
 	type BlockNumberProvider = RelaychainDataProvider<Runtime>;
+	// Enough for, e.g., a day, a week and a month.
+	type MaxWindows = ConstU32<4>;
 	type AdminOrigin = EnsureRoot<AccountId>;
+	type ResetOrigin = EnsureRoot<AccountId>;
 }
 
 // Create the runtime by composing the FRAME pallets that were previously configured.
