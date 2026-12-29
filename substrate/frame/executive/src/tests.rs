@@ -1279,18 +1279,20 @@ fn carry_bytes_xt(len: usize) -> UncheckedXt {
 	)
 }
 
+/// Validates a `carry_bytes` transaction with a payload of `len` bytes.
+fn validate_carry_bytes(len: usize) -> TransactionValidity {
+	new_test_ext(1).execute_with(|| {
+		Executive::validate_transaction(
+			TransactionSource::External,
+			carry_bytes_xt(len),
+			H256::repeat_byte(1),
+		)
+	})
+}
+
 /// The largest payload of a `carry_bytes` transaction that `validate_transaction` accepts.
 fn largest_valid_carry_bytes_payload() -> usize {
-	let valid = |len| {
-		new_test_ext(1).execute_with(|| {
-			Executive::validate_transaction(
-				TransactionSource::External,
-				carry_bytes_xt(len),
-				H256::repeat_byte(1),
-			)
-			.is_ok()
-		})
-	};
+	let valid = |len| validate_carry_bytes(len).is_ok();
 	let (mut lo, mut hi) = (0, 5 * 1024 * 1024);
 	assert!(valid(lo) && !valid(hi));
 	while hi - lo > 1 {
@@ -1307,7 +1309,15 @@ fn largest_valid_carry_bytes_payload() -> usize {
 /// A valid transaction also fits in a block after its header digest and inherents.
 #[test]
 fn valid_transaction_fits_after_digest_and_inherents() {
-	let xt = carry_bytes_xt(largest_valid_carry_bytes_payload());
+	let largest = largest_valid_carry_bytes_payload();
+	assert!(validate_carry_bytes(largest - 1).is_ok());
+	assert!(validate_carry_bytes(largest).is_ok());
+	assert_eq!(
+		validate_carry_bytes(largest + 1),
+		Err(InvalidTransaction::ExhaustsResources.into())
+	);
+
+	let xt = carry_bytes_xt(largest);
 	let inherent = UncheckedXt::new_bare(RuntimeCall::Custom(custom::Call::inherent {}).into());
 
 	new_test_ext(1).execute_with(|| {
