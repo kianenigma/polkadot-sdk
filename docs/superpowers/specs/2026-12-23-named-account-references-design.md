@@ -275,8 +275,8 @@ If a pallet is missing in the list, the account can end up with one reference to
 it cannot be deleted. It never ends up with one too few. Adding the pallet to the list later repairs
 this, as long as the pallet has not removed its part yet.
 
-**So every chain with existing accounts has to set `ReferenceNaming`, and list every pallet that has a
-`ReferenceReason`.** The default is an empty list, which is meant for tests and new chains. A chain that
+**So every chain with existing accounts has to set `ReferenceNaming`, and list every pallet that implements
+`NameReferences`.** The default is an empty list, which is meant for tests and new chains. A chain that
 keeps the default still works, and nobody loses anything, but its old accounts are never deleted. The old
 functions do not come back this way: a pallet outside of this repository that uses them has to be
 converted.
@@ -320,9 +320,9 @@ of the whole balance. The transfer fails if something still relies on the accoun
 into two `u16`: one still has the old number, and the other one has something new. Every account can be
 decoded at all times, by the runtime and by tools, and no migration is needed. But it can only have 16
 reasons in a runtime: one `u16` has to say which reasons apply, so each reason is a single bit in it.
-Asset Hub Westend would already use 9 of them. Which bit belongs to which reason also
-has to be listed by hand for each runtime, and never change. And there is only one number for all assets
-together. It is a cheap format that will not last.
+The pallets of Asset Hub Westend already declare 16, so there would be no room for another one. Which bit
+belongs to which reason also has to be listed by hand for each runtime, and never change. And there is only
+one number for all assets together. It is a cheap format that will not last.
 
 **A separate map for the names.** The account itself does not change. But the numbers and the names can
 disagree, which is what this is meant to prevent, and creating or deleting an account needs another read
@@ -366,14 +366,16 @@ bounties and the reward accounts of nomination pools. They work as before, and c
 Asset Hub Westend is configured like a production runtime. Not included: benchmarks, `prdoc`, and the
 migration over all accounts.
 
-## Open questions
+## Before this can be merged
 
-1. **Who may send balance to a `SystemProvider` account?** It can refuse assets, but not balance yet. The
-   pallet itself uses the same functions to pay into its account, so `pallet-balances` cannot tell the
-   two apart.
-2. **Is it fine that `can_deposit` allows less than the ED** for a `SystemProvider` account, and for one
-   whose balance is below a raised ED? This is the only change of the traits that is left.
-3. **Accounts that are not upgraded since 2023.** `pallet-balances` still supports accounts from before
-   its own change of reference counting (`ensure_upgraded`). On 2026-12-22, there were 205 of them on
-   Asset Hub Polkadot, and 38,775 on Asset Hub Kusama. Removing the support first needs
-   `Balances::upgrade_accounts` for these, which anyone can call.
+1. **Convert the tests.** Many tests still use helpers like `add_test_provider`, which add a reference
+   without a name. They should use a real reason, and then the helpers can be removed. This is about 110
+   uses in 30 files.
+2. **A multi-block migration** that gives names to all accounts, for chains with many accounts.
+3. **Benchmarks**, at least for `System::poke_account`, which has no weight for now.
+4. **`ReferenceNaming` for all runtimes** in this repository. Only Asset Hub Westend, Westend and the node
+   runtime have it.
+5. **`prdoc`**, with the migration guides, and with a notice about a later release: the support for
+   accounts that were not upgraded since 2023 (`ensure_upgraded` in `pallet-balances`) will be removed. On
+   2026-12-22, there were 205 of them on Asset Hub Polkadot, and 38,775 on Asset Hub Kusama. Anyone can
+   upgrade them with `Balances::upgrade_accounts`.
