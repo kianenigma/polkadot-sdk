@@ -80,12 +80,13 @@ where
 
 	/// Checks if the current extrinsic can fit into the block with respect to block length limits.
 	///
-	/// The extrinsic must also leave the block's [`BlockLength::inherents_reserve`] free, so that
-	/// one that is valid on an empty block still fits after the header digest and the inherents.
+	/// The extrinsic must also leave the block's [`BlockLength::pre_extrinsic_reserve`] free, so
+	/// that one that is valid on an empty block still fits after the header digest and the
+	/// inherents.
 	///
 	/// Upon successes, it returns the new block length as a `Result`.
 	///
-	/// [`BlockLength::inherents_reserve`]: crate::limits::BlockLength::inherents_reserve
+	/// [`BlockLength::pre_extrinsic_reserve`]: crate::limits::BlockLength::pre_extrinsic_reserve
 	fn check_block_length(
 		info: &DispatchInfoOf<T::RuntimeCall>,
 		len: usize,
@@ -731,11 +732,11 @@ mod tests {
 	}
 
 	#[test]
-	fn extrinsic_length_leaves_the_inherents_reserve() {
+	fn extrinsic_length_leaves_the_pre_extrinsic_reserve() {
 		new_test_ext().execute_with(|| {
 			let block_length = <Test as Config>::BlockLength::get();
 			let normal_len_limit = normal_length_limit();
-			let reserve = block_length.inherents_reserve();
+			let reserve = block_length.pre_extrinsic_reserve();
 			let normal_max = block_length.max_extrinsic_of(DispatchClass::Normal);
 			assert!(reserve > 0);
 			assert_eq!(normal_max, normal_len_limit - reserve);
@@ -762,7 +763,7 @@ mod tests {
 	}
 
 	#[test]
-	fn mandatory_extrinsic_length_is_not_reduced_by_the_inherents_reserve() {
+	fn mandatory_extrinsic_length_is_not_reduced_by_the_pre_extrinsic_reserve() {
 		new_test_ext().execute_with(|| {
 			let block_length = <Test as Config>::BlockLength::get();
 			let mandatory_limit = *block_length.max.get(DispatchClass::Mandatory);
