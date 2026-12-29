@@ -67,7 +67,7 @@ mod filter_asset_location;
 pub use filter_asset_location::{AllAssets, Case, LocationWithAssetFilters, NativeAsset};
 
 mod flow_limit;
-pub use flow_limit::{FlowLimitedTransactor, ParkOnFlowLimit, ReserveReleaseLane};
+pub use flow_limit::{FlowLimitedTransactor, ParkOnFlowLimit, XcmFlowLane};
 
 mod fungible_adapter;
 pub use fungible_adapter::{FungibleAdapter, FungibleMutateAdapter, FungibleTransferAdapter};

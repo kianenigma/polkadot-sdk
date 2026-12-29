@@ -245,6 +245,15 @@ pub type AssetTransactors = (
 	ERC20Transactor,
 );
 
+/// The assets whose every move through XCM is noted by [`FlowLimitedTransactor`], in and out of
+/// any account. Only the native token for now; a stablecoin would go here too.
+pub struct FlowLimitedAssets;
+impl Contains<AssetId> for FlowLimitedAssets {
+	fn contains(asset: &AssetId) -> bool {
+		asset.0 == WestendLocation::get()
+	}
+}
+
 /// The locations whose accounts here hold the reserves of other chains: the relay chain, sibling
 /// parachains, and other consensus systems and their parachains. What they release is limited by
 /// [`FlowLimitedTransactor`].
@@ -461,8 +470,9 @@ impl xcm_executor::Config for XcmConfig {
 	type AssetTransactor = FlowLimitedTransactor<
 		AssetTransactors,
 		crate::FlowLimiter,
-		ReserveHolders,
 		pallet_xcm::FlowLane,
+		FlowLimitedAssets,
+		ReserveHolders,
 	>;
 	type OriginConverter = XcmOriginToTransactDispatchOrigin;
 	type IsReserve = TrustedReserves;

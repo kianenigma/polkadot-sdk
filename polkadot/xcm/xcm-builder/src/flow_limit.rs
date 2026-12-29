@@ -14,13 +14,26 @@
 // You should have received a copy of the GNU General Public License
 // along with Polkadot.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Limits how much other chains can release from their reserves here per unit of time.
+//! Limits how much value XCM can move per unit of time.
 //!
-//! [`FlowLimitedTransactor`] notes every withdrawal from the account of a reserve holder with a
-//! [`FlowLimit`]. A message that goes over the limit is not failed, since the sending chain has
+//! Every XCM that moves assets here does so through the executor's asset transactor: messages from
+//! other chains and bridges, and local executions through `pallet-xcm` and its precompile.
+//! [`FlowLimitedTransactor`] wraps the transactor, so it sees all of them, and notes with a
+//! [`FlowLimit`]:
+//!
+//! - what is taken out of any account, per asset ([`XcmFlowLane::withdraw`]);
+//! - what is put into any account, per asset ([`XcmFlowLane::deposit`]);
+//! - what is released from the account of a holder of reserves, per asset and holder
+//!   ([`XcmFlowLane::reserve_release`]).
+//!
+//! Not seen: calls dispatched by `Transact`, which move value through their own pallets and are
+//! limited by those pallets' lanes, and swaps within a message's holding, which move nothing out of
+//! it.
+//!
+//! A message from another chain that goes over a limit is not failed, since the sending chain has
 //! already burned its side and the funds would be stranded. [`ParkOnFlowLimit`] rolls the whole
 //! message back and leaves it in the queue as overweight, so anyone can execute it again once the
-//! lane has room.
+//! lane has room. A local execution over a limit fails, and the extrinsic with it.
 //!
 //! ## Transactional context
 //!
@@ -38,10 +51,8 @@
 //! A note in an instruction that succeeded stays even if a later instruction fails. That is
 //! intended: the assets did leave the account, into the message's holding, and are trapped there.
 
-use codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use core::marker::PhantomData;
 use frame_support::traits::{Contains, FlowLimit, ProcessMessage, ProcessMessageError};
-use scale_info::TypeInfo;
 use sp_weights::{Weight, WeightMeter};
 use xcm::prelude::*;
 use xcm_executor::{traits::TransactAsset, AssetsInHolding};
@@ -58,61 +69,84 @@ const LOG_TARGET: &str = "xcm::flow-limit";
 // message.
 environmental::environmental!(limit_reached: bool);
 
-/// The lane of [`FlowLimitedTransactor`]: `asset` released from the account of `holder`, in units
-/// of `asset`.
+/// The lanes [`FlowLimitedTransactor`] notes, made by the runtime's lane type.
 ///
-/// Limits are stored by the encoded lane, so the fields are of a fixed XCM version and not of the
-/// latest one. A new XCM version then fails to compile here, instead of silently changing the
-/// encoding of every lane that has a limit.
-#[derive(
-	Encode, Decode, DecodeWithMemTracking, MaxEncodedLen, TypeInfo, Clone, PartialEq, Eq, Debug,
-)]
-pub struct ReserveReleaseLane {
-	/// The asset that is released.
-	pub asset: xcm::v5::AssetId,
-	/// The location whose account the asset is released from.
-	pub holder: xcm::v5::Location,
+/// Limits are stored by the encoded lane, so lanes should hold the types of a fixed XCM version,
+/// not the latest one. A new XCM version then fails to compile in the implementation, instead of
+/// silently changing the encoding of every lane that has a limit.
+pub trait XcmFlowLane {
+	/// `asset` taken out of any account here by XCM.
+	fn withdraw(asset: AssetId) -> Self;
+	/// `asset` put into any account here by XCM.
+	fn deposit(asset: AssetId) -> Self;
+	/// `asset` released from the account of `holder`, which holds the reserves of another chain.
+	fn reserve_release(asset: AssetId, holder: Location) -> Self;
 }
 
-/// Wraps the asset transactor `Inner` and notes with `Limiter` every fungible asset that is
-/// withdrawn or transferred out of the account of a location in `ReserveHolders`.
+/// Wraps the asset transactor `Inner` and notes with `Limiter` the fungible assets that XCM moves.
 ///
-/// `ReserveHolders` should contain the locations whose accounts hold the reserves of other chains,
-/// and not the accounts of users. Assets of all other locations pass through unchanged.
+/// - Assets in `LimitedAssets` are noted on [`XcmFlowLane::withdraw`] when taken out of an account,
+///   and on [`XcmFlowLane::deposit`] when put into one, whoever the account belongs to. A transfer
+///   between two accounts here is both.
+/// - Any asset taken out of the account of a location in `ReserveHolders` is also noted on
+///   [`XcmFlowLane::reserve_release`]. `ReserveHolders` should contain the locations whose accounts
+///   hold the reserves of other chains, and not the accounts of users.
 ///
-/// `Lane` is the lane type that `Limiter` takes, made from a [`ReserveReleaseLane`].
-pub struct FlowLimitedTransactor<Inner, Limiter, ReserveHolders, Lane = ReserveReleaseLane>(
-	PhantomData<(Inner, Limiter, ReserveHolders, Lane)>,
+/// Everything else passes through unchanged.
+pub struct FlowLimitedTransactor<Inner, Limiter, Lane, LimitedAssets, ReserveHolders>(
+	PhantomData<(Inner, Limiter, Lane, LimitedAssets, ReserveHolders)>,
 );
 
 impl<
 		Inner,
 		Limiter: FlowLimit<Lane, u128>,
+		Lane: XcmFlowLane,
+		LimitedAssets: Contains<AssetId>,
 		ReserveHolders: Contains<Location>,
-		Lane: From<ReserveReleaseLane>,
-	> FlowLimitedTransactor<Inner, Limiter, ReserveHolders, Lane>
+	> FlowLimitedTransactor<Inner, Limiter, Lane, LimitedAssets, ReserveHolders>
 {
-	fn note(what: &Asset, holder: &Location) -> XcmResult {
-		let Fungible(amount) = what.fun else { return Ok(()) };
-		if !ReserveHolders::contains(holder) {
-			return Ok(());
-		}
-
-		let lane = ReserveReleaseLane { asset: what.id.clone(), holder: holder.clone() };
-		Limiter::note(lane.into(), amount).map_err(|error| {
-			tracing::debug!(target: LOG_TARGET, ?what, ?holder, ?error, "Reserve release refused");
+	fn note(lane: Lane, what: &Asset, amount: u128) -> XcmResult {
+		Limiter::note(lane, amount).map_err(|error| {
+			tracing::debug!(target: LOG_TARGET, ?what, ?error, "Flow limit reached");
 			limit_reached::with(|reached| *reached = true);
 			XcmError::FailedToTransactAsset("flow limit reached")
 		})
+	}
+
+	/// Note `what` leaving the account of `who`.
+	fn note_out(what: &Asset, who: &Location) -> XcmResult {
+		let Fungible(amount) = what.fun else { return Ok(()) };
+		if ReserveHolders::contains(who) {
+			Self::note(Lane::reserve_release(what.id.clone(), who.clone()), what, amount)?;
+		}
+		if LimitedAssets::contains(&what.id) {
+			Self::note(Lane::withdraw(what.id.clone()), what, amount)?;
+		}
+		Ok(())
+	}
+
+	/// Note `what` entering an account.
+	fn note_in(what: &Asset) -> XcmResult {
+		let Fungible(amount) = what.fun else { return Ok(()) };
+		if LimitedAssets::contains(&what.id) {
+			Self::note(Lane::deposit(what.id.clone()), what, amount)?;
+		}
+		Ok(())
+	}
+
+	/// Note every fungible asset of `what` entering an account.
+	fn note_in_holding(what: &AssetsInHolding) -> XcmResult {
+		what.fungible_assets_iter().try_for_each(|asset| Self::note_in(&asset))
 	}
 }
 
 impl<
 		Inner: TransactAsset,
 		Limiter: FlowLimit<Lane, u128>,
+		Lane: XcmFlowLane,
+		LimitedAssets: Contains<AssetId>,
 		ReserveHolders: Contains<Location>,
-		Lane: From<ReserveReleaseLane>,
-	> TransactAsset for FlowLimitedTransactor<Inner, Limiter, ReserveHolders, Lane>
+	> TransactAsset for FlowLimitedTransactor<Inner, Limiter, Lane, LimitedAssets, ReserveHolders>
 {
 	fn can_check_in(origin: &Location, what: &Asset, context: &XcmContext) -> XcmResult {
 		Inner::can_check_in(origin, what, context)
@@ -135,6 +169,9 @@ impl<
 		who: &Location,
 		context: Option<&XcmContext>,
 	) -> Result<(), (AssetsInHolding, XcmError)> {
+		if let Err(error) = Self::note_in_holding(&what) {
+			return Err((what, error));
+		}
 		Inner::deposit_asset(what, who, context)
 	}
 
@@ -143,6 +180,9 @@ impl<
 		who: &Location,
 		context: Option<&XcmContext>,
 	) -> Result<Weight, (AssetsInHolding, XcmError)> {
+		if let Err(error) = Self::note_in_holding(&what) {
+			return Err((what, error));
+		}
 		Inner::deposit_asset_with_surplus(what, who, context)
 	}
 
@@ -151,7 +191,7 @@ impl<
 		who: &Location,
 		maybe_context: Option<&XcmContext>,
 	) -> Result<AssetsInHolding, XcmError> {
-		Self::note(what, who)?;
+		Self::note_out(what, who)?;
 		Inner::withdraw_asset(what, who, maybe_context)
 	}
 
@@ -160,7 +200,7 @@ impl<
 		who: &Location,
 		maybe_context: Option<&XcmContext>,
 	) -> Result<(AssetsInHolding, Weight), XcmError> {
-		Self::note(what, who)?;
+		Self::note_out(what, who)?;
 		Inner::withdraw_asset_with_surplus(what, who, maybe_context)
 	}
 
@@ -170,7 +210,8 @@ impl<
 		to: &Location,
 		context: &XcmContext,
 	) -> Result<Asset, XcmError> {
-		Self::note(asset, from)?;
+		Self::note_out(asset, from)?;
+		Self::note_in(asset)?;
 		Inner::internal_transfer_asset(asset, from, to, context)
 	}
 
@@ -180,7 +221,8 @@ impl<
 		to: &Location,
 		context: &XcmContext,
 	) -> Result<(Asset, Weight), XcmError> {
-		Self::note(asset, from)?;
+		Self::note_out(asset, from)?;
+		Self::note_in(asset)?;
 		Inner::internal_transfer_asset_with_surplus(asset, from, to, context)
 	}
 
@@ -190,7 +232,8 @@ impl<
 		to: &Location,
 		context: &XcmContext,
 	) -> Result<Asset, XcmError> {
-		Self::note(asset, from)?;
+		Self::note_out(asset, from)?;
+		Self::note_in(asset)?;
 		Inner::transfer_asset(asset, from, to, context)
 	}
 
@@ -200,7 +243,8 @@ impl<
 		to: &Location,
 		context: &XcmContext,
 	) -> Result<(Asset, Weight), XcmError> {
-		Self::note(asset, from)?;
+		Self::note_out(asset, from)?;
+		Self::note_in(asset)?;
 		Inner::transfer_asset_with_surplus(asset, from, to, context)
 	}
 
