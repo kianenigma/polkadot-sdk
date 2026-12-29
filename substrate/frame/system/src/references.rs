@@ -215,12 +215,15 @@ where
 
 /// Tells an account with named references apart from one without.
 ///
-/// Is in the place of the number of consumers, which can never have been this high.
+/// Is in the place of the three numbers that old accounts have, and as large as them. So `nonce`
+/// and `data` are at the same position in both formats, and a tool that has the old one built in
+/// still reads the right balance. The first number, for consumers, can never have been this high.
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
 pub struct NamedFormat;
 
 impl NamedFormat {
 	const MARKER: u32 = u32::MAX;
+	const UNUSED: [u8; 8] = [0; 8];
 }
 
 /// Shows up as an enum with a single variant. The number of consumers in an old account is not a
@@ -234,7 +237,7 @@ impl TypeInfo for NamedFormat {
 			.path(scale_info::Path::new("NamedFormat", module_path!()))
 			.variant(scale_info::build::Variants::new().variant("Named", |variant| {
 				variant.index(u8::MAX).fields(
-					scale_info::build::Fields::unnamed().field(|field| field.ty::<[u8; 3]>()),
+					scale_info::build::Fields::unnamed().field(|field| field.ty::<[u8; 11]>()),
 				)
 			}))
 	}
@@ -249,7 +252,7 @@ where
 		self.nonce.encode_to(dest);
 		match &self.references {
 			StoredReferences::Named(references) => {
-				NamedFormat::MARKER.encode_to(dest);
+				(NamedFormat::MARKER, NamedFormat::UNUSED).encode_to(dest);
 				self.data.encode_to(dest);
 				references.encode_to(dest);
 			},
@@ -276,6 +279,7 @@ where
 		let nonce = Nonce::decode(input)?;
 		match u32::decode(input)? {
 			NamedFormat::MARKER => {
+				<[u8; 8]>::decode(input)?;
 				let data = AccountData::decode(input)?;
 				let references = StoredReferences::Named(Decode::decode(input)?);
 				Ok(Self { nonce, references, data })
@@ -297,9 +301,11 @@ where
 	Reason: VariantCount,
 {
 	fn max_encoded_len() -> usize {
-		let named = u32::max_encoded_len() + References::<Reason>::max_encoded_len();
-		let unnamed = UnnamedCounts::max_encoded_len();
-		Nonce::max_encoded_len() + AccountData::max_encoded_len() + named.max(unnamed)
+		// `NamedFormat` is as large as `UnnamedCounts`.
+		Nonce::max_encoded_len() +
+			UnnamedCounts::max_encoded_len() +
+			AccountData::max_encoded_len() +
+			References::<Reason>::max_encoded_len()
 	}
 }
 
@@ -610,10 +616,12 @@ mod tests {
 			System::inc_account_nonce(ALICE);
 			let account = Account::<Test>::get(ALICE);
 
-			// nonce, marker, data, references. A `TestReason` is one byte, and stored as two.
+			// nonce, marker, unused bytes, data, references. A `TestReason` is one byte, and stored
+			// as two.
 			let expected = (
 				account.nonce,
 				u32::MAX,
+				[0u8; 8],
 				42u32,
 				vec![([1u8, 0u8], Compact(1u32)), ([4u8, 0u8], Compact(2u32))],
 			);
@@ -622,7 +630,22 @@ mod tests {
 		});
 	}
 
-	/// An ordinary account is not larger than it was with three counters.
+	#[test]
+	fn nonce_and_data_are_where_they_were_in_old_accounts() {
+		new_test_ext().execute_with(|| {
+			System::add_reference(&ALICE, Balance).unwrap();
+			System::insert(&ALICE, 42).unwrap();
+			System::inc_account_nonce(ALICE);
+			let nonce = System::account_nonce(ALICE);
+
+			type OldLayout = (u64, u32, u32, u32, u32);
+			let (old_nonce, _, _, _, old_data) =
+				OldLayout::decode(&mut &Account::<Test>::get(ALICE).encode()[..]).unwrap();
+			assert_eq!((old_nonce, old_data), (*nonce, 42));
+		});
+	}
+
+	/// An ordinary account is only slightly larger than it was with three counters.
 	#[test]
 	fn encoded_size_is_reasonable() {
 		type Info = AccountInfo<u32, [u128; 4], TestReason>;
@@ -636,7 +659,7 @@ mod tests {
 			let references = StoredReferences::Named(references.clone());
 			Info { nonce: 0, references, data: [0; 4] }.encoded_size()
 		};
-		assert_eq!([size(Balance), size(Keys), size(Asset)], [76, 79, 82]);
+		assert_eq!([size(Balance), size(Keys), size(Asset)], [84, 87, 90]);
 	}
 
 	/// If a pallet is removed from the runtime, then its references stay, and keep the account.

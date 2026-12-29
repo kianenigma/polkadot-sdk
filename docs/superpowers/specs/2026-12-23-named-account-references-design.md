@@ -72,7 +72,7 @@ The three numbers are replaced by a list of reasons, and how often each of them 
 ```rust
 struct AccountInfo {
 	nonce: u32,
-	format: NamedFormat,  // tells it apart from an old account
+	format: NamedFormat,  // tells it apart from an old account, 12 bytes
 	data: AccountData,    // as before
 	references: Vec<(RuntimeReferenceReason, Compact<u32>)>,
 }
@@ -103,7 +103,11 @@ impl AccountReference for ReferenceReason {
 }
 ```
 
-An ordinary account takes 76 bytes instead of 80. Each additional reason takes 3 bytes.
+An ordinary account takes 84 bytes instead of 80. Each additional reason takes 3 bytes.
+
+`format` is in the place of the three numbers, and exactly as large. Only its first 4 bytes are needed.
+The other 8 are there so that `nonce` and `data` stay where they were: many tools have the old layout
+built in, and they still read the right balance.
 
 ### What a reason can mean
 
@@ -218,10 +222,9 @@ Things to know about this:
   about 1.97 million and 0.42 million accounts, and a migration over all of them was done before, for
   the address mapping of `pallet-revive`.
 - **Tools** which decode accounts by the metadata cannot decode an old account anymore. They fail, and do
-  not read a wrong balance. This is not true the other way around: a tool with the old layout built in,
-  which does not look at the metadata, can read a wrong balance from a new account. It has to be updated,
-  see the open questions. The view function `System::account_details(who)` works for both, and does not
-  depend on how the account is stored. After a migration of all accounts, this is no longer relevant.
+  not read a wrong balance. After a migration of all accounts, this is no longer relevant. Tools which
+  have the old layout built in can read the nonce and the balance of all accounts. The view function
+  `System::account_details(who)` works for all accounts, and does not depend on how they are stored.
 - **Order of changes**: a pallet has to change the reference first, and its own storage second.
   Otherwise, an old account that gets its names in between looks as if the pallet had no reference.
 
@@ -330,6 +333,3 @@ migration over all accounts.
    Asset Hub Polkadot, and 38,775 on Asset Hub Kusama. Removing the support first needs
    `Balances::upgrade_accounts` for these, which anyone can call.
 4. **Does `MaxConsumers` need a new name**, now that it only limits `Evictable` references?
-5. **Should `data` stay where it was?** With 8 unused bytes per account in front of it, every tool that has
-   the old layout built in would still read the right nonce and balance. That is about 16 MB for Asset Hub
-   Polkadot.
