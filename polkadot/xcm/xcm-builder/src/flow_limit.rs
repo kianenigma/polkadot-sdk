@@ -21,6 +21,22 @@
 //! already burned its side and the funds would be stranded. [`ParkOnFlowLimit`] rolls the whole
 //! message back and leaves it in the queue as overweight, so anyone can execute it again once the
 //! lane has room.
+//!
+//! ## Transactional context
+//!
+//! A note is a storage write, so it must be rolled back together with the move it notes:
+//!
+//! - Within a message, the executor must run instructions through a real
+//!   `Config::TransactionalProcessor` such as [`crate::FrameTransactionalProcessor`]. With `()`, a
+//!   note followed by a failure in the same instruction would stay, and count value that did not
+//!   move.
+//! - A parked message relies on the message queue rolling back everything it did. The queue runs
+//!   each message in a storage transaction and rolls it back on an error.
+//! - A local `pallet-xcm` execution fails the extrinsic if the message is incomplete, which rolls
+//!   back the whole call.
+//!
+//! A note in an instruction that succeeded stays even if a later instruction fails. That is
+//! intended: the assets did leave the account, into the message's holding, and are trapped there.
 
 use codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use core::marker::PhantomData;

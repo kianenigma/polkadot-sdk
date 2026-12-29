@@ -27,6 +27,10 @@ use sp_runtime::DispatchResult;
 ///
 /// Amounts are in the units of whatever flows through the lane. An implementation must never
 /// convert between the units of different lanes.
+///
+/// A successful note is written to storage. Call it in the same transactional context as the move
+/// it notes, so that if the move then fails, the note is rolled back with it. Otherwise value that
+/// never moved still uses up the limit.
 pub trait FlowLimit<Lane, Amount> {
 	/// Note that `amount` is about to flow through `lane`.
 	///
