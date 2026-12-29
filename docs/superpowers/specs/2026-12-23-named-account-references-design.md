@@ -232,9 +232,27 @@ The old functions and the old way to count are **deleted**, and all pallets in t
 converted. What is left of them is in `naming.rs`, and can be deleted once a chain has no old accounts.
 Tests can add an unnamed reference, but this is not available when compiling for a runtime.
 
-**Every chain with existing accounts has to set `ReferenceNaming`.** The default is an empty list, for
-tests and new chains. With it, nothing is lost, but an old account always keeps its unnamed references,
-and is never deleted.
+### What if a pallet changes a reference of an old account?
+
+The account gets its names first, and the change comes after that. So it matters whether the pallet is
+in `ReferenceNaming`, since only then its earlier references are recognized. Say an account from before
+the upgrade has two consumers, session keys and something else:
+
+| The session pallet.. | is listed | is not listed |
+|---|---|---|
+| adds its first reference to the account | Added | Added |
+| adds a reference that it has already placed before the upgrade | No change: the old one got the name `Keys` | Added, and the old one stays as `UnnamedConsumer`. **One too many** |
+| removes a reference that it has placed before the upgrade | The old one gets the name `Keys`, and is removed | Nothing is removed, since there is no `Keys`. The old one stays as `UnnamedConsumer`. **One too many** |
+
+If a pallet is missing in the list, the account can end up with one reference too many, which means that
+it cannot be deleted. It never ends up with one too few. Adding the pallet to the list later repairs
+this, as long as the pallet has not removed its part yet.
+
+**So every chain with existing accounts has to set `ReferenceNaming`, and list every pallet that has a
+`ReferenceReason`.** The default is an empty list, which is meant for tests and new chains. A chain that
+keeps the default still works, and nobody loses anything, but its old accounts are never deleted. The old
+functions do not come back this way: a pallet outside of this repository that uses them has to be
+converted.
 
 ## Future: closing an account
 

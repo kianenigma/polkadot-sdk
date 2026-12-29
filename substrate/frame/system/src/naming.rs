@@ -478,6 +478,63 @@ mod tests {
 		});
 	}
 
+	/// A pallet changes its reference to an account that was not converted yet, and the pallet is
+	/// listed in `ReferenceNaming`. It makes no difference that the account is old.
+	#[test]
+	fn listed_pallet_can_change_references_of_an_old_account() {
+		new_test_ext().execute_with(|| {
+			HasBalance::set(true);
+
+			// It adds its first reference. One consumer belongs to something else.
+			store_old(1, 1, 0);
+			HasKeys::set(false);
+			assert_ok!(System::add_reference(&ALICE, Keys));
+			assert_eq!(names(), [(CONSUMER, 1), (Balance, 1), (Keys, 1)]);
+
+			// It adds a reference that it has placed before.
+			store_old(2, 1, 0);
+			HasKeys::set(true);
+			assert_ok!(System::add_reference(&ALICE, Keys));
+			assert_eq!(names(), [(CONSUMER, 1), (Balance, 1), (Keys, 1)]);
+
+			// It removes a reference that it has placed before.
+			store_old(2, 1, 0);
+			assert_ok!(System::remove_reference(&ALICE, Keys));
+			HasKeys::set(false);
+			assert_eq!(names(), [(CONSUMER, 1), (Balance, 1)]);
+		});
+	}
+
+	/// The same with a pallet that is not listed. The account can end up with a reference too many,
+	/// but never with one too few.
+	#[test]
+	fn unlisted_pallet_leaves_unnamed_references_on_an_old_account() {
+		new_test_ext().execute_with(|| {
+			HasBalance::set(true);
+			HasKeys::set(false);
+
+			// It adds its first reference. This is right.
+			store_old(1, 1, 0);
+			assert_ok!(System::add_reference(&ALICE, Keys));
+			assert_eq!(names(), [(CONSUMER, 1), (Balance, 1), (Keys, 1)]);
+
+			// It adds a reference that it has placed before. Now there is one too many.
+			store_old(1, 1, 0);
+			assert_ok!(System::add_reference(&ALICE, Keys));
+			assert_eq!(names(), [(CONSUMER, 1), (Balance, 1), (Keys, 1)]);
+
+			// It removes a reference that it has placed before. The unnamed one stays.
+			store_old(1, 1, 0);
+			assert_ok!(System::remove_reference(&ALICE, Keys));
+			assert_eq!(names(), [(CONSUMER, 1), (Balance, 1)]);
+
+			// If the pallet gets listed before it removes the reference, then nothing is wrong.
+			HasKeys::set(true);
+			assert_eq!(poke(&[]), Pays::No);
+			assert_eq!(names(), [(Balance, 1), (Keys, 1)]);
+		});
+	}
+
 	#[test]
 	fn naming_does_not_create_an_account() {
 		new_test_ext().execute_with(|| {
