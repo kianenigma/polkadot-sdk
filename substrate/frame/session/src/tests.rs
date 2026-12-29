@@ -801,37 +801,21 @@ mod externally_set_keys_tracking {
 		}
 
 		#[test]
-		fn deposit_proves_the_registration() {
+		fn registered_keys_are_named() {
 			new_test_ext().execute_with(|| {
 				setup_account();
 				set_local(ACCOUNT);
-				assert!(session_hold(ACCOUNT) > 0);
-				make_old(2);
-				assert!(has_name());
-				assert_eq!(System::consumers(&ACCOUNT), 2);
+				// The second one is the hold. It works as well if one of them was lost.
+				for consumers in [2, 1] {
+					make_old(consumers);
+					assert!(has_name());
+					assert_eq!(System::consumers(&ACCOUNT), 2);
+				}
 
 				// Purging does not depend on how the account is stored.
 				purge_local();
 				assert!(!has_name());
 				assert_eq!(System::consumers(&ACCOUNT), 0);
-			});
-		}
-
-		#[test]
-		fn without_a_deposit_only_existing_references_are_named() {
-			new_test_ext().execute_with(|| {
-				setup_account();
-				set_local(ACCOUNT);
-				let _ = Balances::release_all(
-					&HoldReason::Keys.into(),
-					&ACCOUNT,
-					frame_support::traits::tokens::Precision::Exact,
-				);
-				make_old(1);
-				assert!(has_name());
-				assert_eq!(System::consumers(&ACCOUNT), 1);
-				make_old(0);
-				assert!(!has_name());
 			});
 		}
 

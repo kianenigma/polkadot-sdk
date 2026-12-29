@@ -224,11 +224,6 @@ Things to know about this:
   depend on how the account is stored. After a migration of all accounts, this is no longer relevant.
 - **Order of changes**: a pallet has to change the reference first, and its own storage second.
   Otherwise, an old account that gets its names in between looks as if the pallet had no reference.
-- **Session keys** are stored by validator, not by account, and more than one account can stand for the
-  same validator. If you name the references of an account, then the system knows which account that is,
-  but not whether this is the one that registered the keys. The deposit for the keys is held in the
-  account that registered them, so it proves it. Without a deposit, an unnamed reference gets the name,
-  but a missing one is not added. Anyone can do this for anyone in both cases.
 
 The old functions and the old way to count are **deleted**, and all pallets in this repository are
 converted. What is left of them is in `naming.rs`, and can be deleted once a chain has no old accounts.

@@ -130,7 +130,7 @@ use frame_support::{
 	dispatch::DispatchResult,
 	ensure,
 	traits::{
-		fungible::{hold::Mutate as HoldMutate, Inspect, InspectHold, Mutate},
+		fungible::{hold::Mutate as HoldMutate, Inspect, Mutate},
 		Defensive, EstimateNextNewSession, EstimateNextSessionRotation, FindAuthor, Get,
 		OneSessionHandler, ValidatorRegistration, ValidatorSet,
 	},
@@ -1355,22 +1355,13 @@ impl<T: Config, Inner: FindAuthor<u32>> FindAuthor<T::ValidatorId>
 	}
 }
 
-/// Keys are stored by validator, and more than one account can stand for the same validator. Only
-/// the account which registered the keys is referenced, but it is not stored which one that is.
 impl<T: Config> frame_system::NameReferences<T> for Pallet<T> {
 	type Hints = ();
 
 	fn name_references(who: &T::AccountId, _: &(), naming: &mut frame_system::Naming<T>) {
 		let has_keys = T::ValidatorIdOf::convert(who.clone())
 			.is_some_and(|validator| NextKeys::<T>::contains_key(&validator));
-		if !has_keys || ExternallySetKeys::<T>::contains_key(who) {
-			return;
-		}
-		if T::Currency::balance_on_hold(&HoldReason::Keys.into(), who).is_zero() {
-			// Most likely `who` is the one, but if it is not, then nothing must be added to it.
-			naming.name_existing(ReferenceReason::Keys);
-		} else {
-			// The deposit proves it.
+		if has_keys && !ExternallySetKeys::<T>::contains_key(who) {
 			naming.name(ReferenceReason::Keys);
 		}
 	}

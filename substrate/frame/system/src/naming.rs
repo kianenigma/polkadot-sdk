@@ -150,17 +150,6 @@ impl<T: Config> Naming<T> {
 		}
 	}
 
-	/// The pallet has probably placed a reference for `reason`.
-	///
-	/// Only gives a name to a reference that exists, so nothing gets worse if this is wrong.
-	pub fn name_existing(&mut self, reason: impl Into<ReasonOf<T>>) {
-		let reason = reason.into();
-		if self.can_name(reason) && self.take_unnamed(reason.kind()) {
-			self.references
-				.set_count(reason, self.references.count(reason).saturating_add(1));
-		}
-	}
-
 	/// The pallet used to place a consumer reference that it does not need anymore.
 	pub fn forget_consumer(&mut self) {
 		self.take_unnamed(ReferenceKind::Blocking);
