@@ -171,7 +171,10 @@ impl<Balance: AtLeast32BitUnsigned + Copy, BlockNumber: AtLeast32BitUnsigned + C
 	/// is left of [`Limit::cap`].
 	pub fn try_note(&mut self, now: BlockNumber, amount: Balance) -> Result<(), ()> {
 		let used = self.used(now);
-		let new_used = used.checked_add(&amount).filter(|u| *u <= self.limit.cap).ok_or(())?;
+		let new_used = used.checked_add(&amount).ok_or(())?;
+		if new_used > self.limit.cap {
+			return Err(());
+		}
 
 		match self.noted.checked_add(&amount) {
 			Some(noted) if !used.is_zero() => self.noted = noted,
