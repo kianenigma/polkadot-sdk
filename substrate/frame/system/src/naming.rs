@@ -1,8 +1,19 @@
 // This file is part of Substrate.
+
 // Copyright (C) Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: Apache-2.0
+
 // Licensed under the Apache License, Version 2.0 (the "License");
-// you may not
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// 	http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 //! Naming the references of accounts that were stored before references had names.
 //!
@@ -255,8 +266,8 @@ impl<T: Config> Pallet<T> {
 	/// Give a name to one unnamed reference of `who`, or add it if there is none.
 	///
 	/// Does nothing if the account does not exist, or if the reason is not counted and already
-	/// there. Only for a pallet that knows
-	/// from its own storage that it has placed a reference on `who` which does not have a name yet.
+	/// there. Only for a pallet that knows from its own storage that it has placed a reference on
+	/// `who` which does not have a name yet.
 	pub fn name_reference(who: &T::AccountId, reason: impl Into<ReasonOf<T>>) {
 		if !Self::is_referenced(who) {
 			return;

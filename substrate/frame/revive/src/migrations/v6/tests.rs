@@ -25,7 +25,7 @@
 
 use super::{Migration, Unchecked};
 use crate::{
-	AccountInfoOf, Code, Config, ContractInfo, Pallet, ReferenceReason,
+	AccountInfoOf, Code, Config, ContractInfo, Pallet,
 	address::AddressMapper,
 	migrations::UncheckedSteppedMigration,
 	precompiles::Precompile,
@@ -502,9 +502,9 @@ fn post_upgrade_checks_every_contract_account() {
 		run();
 		assert_eq!(post_upgrade(state.clone()), Ok(()));
 
-		assert_ok!(System::remove_reference(&account, ReferenceReason::Contract));
+		assert_ok!(System::remove_reference(&account, crate::ReferenceReason::Contract));
 		assert_eq!(post_upgrade(state.clone()), not_converted);
-		assert_ok!(System::add_reference(&account, ReferenceReason::Contract));
+		assert_ok!(System::add_reference(&account, crate::ReferenceReason::Contract));
 
 		let set_dust = |dust| {
 			AccountInfoOf::<Test>::mutate(addr, |info| {
@@ -519,7 +519,7 @@ fn post_upgrade_checks_every_contract_account() {
 		let other_account = <Test as Config>::AddressMapper::to_account_id(&other);
 		let row = AccountInfoOf::<Test>::take(addr).expect("the contract has a row");
 		AccountInfoOf::<Test>::insert(other, row);
-		assert_ok!(System::add_reference(&other_account, ReferenceReason::Contract));
+		assert_ok!(System::add_reference(&other_account, crate::ReferenceReason::Contract));
 		assert_eq!(post_upgrade(state.clone()), not_converted);
 		let row = AccountInfoOf::<Test>::take(other).expect("the row was moved here");
 		AccountInfoOf::<Test>::insert(addr, row);
