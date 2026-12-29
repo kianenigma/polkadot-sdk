@@ -147,9 +147,27 @@ All of this is in `substrate/frame/system/src/references.rs`. `update_references
 that creates or deletes an account, and `ensure_transition` is the only one that knows rules 2 and 3.
 Both are short, and these are the ones to review most carefully.
 
-`pallet-balances` does not decide anything about accounts anymore. Each time it writes a balance, it
-reports two facts, "has the ED" and "has something held or frozen". They are replaced each time, and not
-counted up and down, so they cannot drift.
+### What `pallet-balances` does
+
+Today, `pallet-balances` takes part in deciding whether an account exists. Each time it writes a balance,
+it compares the old and the new one, and derives from the difference what to do:
+
+- The free balance was below the ED and now is not: call `inc_providers`. The other way around: call
+  `dec_providers`, which deletes the account if this was the last one.
+- Something is held or frozen now, and nothing was before: call `inc_consumers`. The other way around:
+  call `dec_consumers`.
+- The free balance is below the ED, and nothing is held or frozen: remove the balance, no matter whether
+  the account continues to exist.
+
+This only works if each step up is followed by exactly one step down. For example, the ED is raised above
+the balance of an account, and then the owner transfers everything away. The balance was below the new ED
+before and after the transfer, so there is no step down. The provider stays forever, and nothing can tell
+that it is one too many.
+
+With this change, it only reports two facts about the new balance: "has the ED" and "has something held or
+frozen". There is no comparison with the old one, and no counting. Each report replaces the previous one,
+so a wrong state is corrected the next time that the balance changes. What follows from the two facts for
+the account is decided in `frame_system`, by the rules above.
 
 ### If a pallet is removed from the runtime
 
