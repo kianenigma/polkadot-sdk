@@ -163,7 +163,7 @@ impl frame_system::Config for Runtime {
 	type SystemWeightInfo = ();
 	type SS58Prefix = ();
 	type OnSetCode = ();
-	type MaxConsumers = ConstU32<16>;
+	type MaxEvictable = ConstU32<16>;
 }
 
 frame_support::construct_runtime!(
@@ -267,6 +267,11 @@ fn associated_types_metadata() {
                     " pallet does regardless).",
                 ]),
             },
+			PalletAssociatedTypeMetadataIR {
+				name: "RuntimeReferenceReason",
+				ty: meta_type::<RuntimeReferenceReason>(),
+				docs: maybe_docs(vec![" The aggregated named reasons for referencing an account."]),
+			},
 		]
 	);
 }

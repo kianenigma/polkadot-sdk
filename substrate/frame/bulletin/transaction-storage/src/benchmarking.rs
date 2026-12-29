@@ -385,7 +385,7 @@ mod benchmarks {
 				feeless: false,
 			},
 		);
-		TransactionStorage::<T>::inc_authorizer_providers(&who);
+		TransactionStorage::<T>::add_authorizer_reference(&who);
 
 		#[extrinsic_call]
 		_(RawOrigin::None, who.clone());

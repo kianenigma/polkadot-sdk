@@ -155,8 +155,11 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 			CollectionAccount::<T, I>::insert(&new_owner, &collection, ());
 
 			details.owner = new_owner.clone();
+			frame_system::Pallet::<T>::remove_reference(
+				&new_owner,
+				ReferenceReason::<I>::OwnershipAcceptance,
+			)?;
 			OwnershipAcceptance::<T, I>::remove(&new_owner);
-			frame_system::Pallet::<T>::dec_consumers(&new_owner);
 
 			// Emit `OwnerChanged` event.
 			Self::deposit_event(Event::OwnerChanged { collection, new_owner });
@@ -179,10 +182,16 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 		let exists = OwnershipAcceptance::<T, I>::contains_key(&who);
 		match (exists, maybe_collection.is_some()) {
 			(false, true) => {
-				frame_system::Pallet::<T>::inc_consumers(&who)?;
+				frame_system::Pallet::<T>::add_reference(
+					&who,
+					ReferenceReason::<I>::OwnershipAcceptance,
+				)?;
 			},
 			(true, false) => {
-				frame_system::Pallet::<T>::dec_consumers(&who);
+				frame_system::Pallet::<T>::remove_reference(
+					&who,
+					ReferenceReason::<I>::OwnershipAcceptance,
+				)?;
 			},
 			_ => {},
 		}

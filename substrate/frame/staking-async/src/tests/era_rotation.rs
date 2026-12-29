@@ -631,6 +631,34 @@ fn era_pot_drained_after_history_depth() {
 }
 
 #[test]
+fn old_pot_is_named_with_a_hint() {
+	ExtBuilder::default().build_and_execute(|| {
+		// GIVEN: a pot from before references had names.
+		let pot = EraRewardManager::<Test>::create(5, RewardKind::ValidatorSelfStake);
+		frame_system::Account::<Test>::mutate(&pot, |account| {
+			account.references =
+				frame_system::StoredReferences::Unnamed(frame_system::UnnamedCounts {
+					providers: 1,
+					..Default::default()
+				});
+		});
+		let is_named_with = |era, kind| {
+			let hints = ((), Some((era, kind)));
+			assert_ok!(System::poke_account(RuntimeOrigin::signed(1), pot, hints.into()));
+			System::has_reference(&pot, ReferenceReason::EraPot)
+		};
+
+		// WHEN: the hint is about another pot, THEN: nothing happens.
+		assert!(!is_named_with(6, RewardKind::ValidatorSelfStake));
+		assert!(!is_named_with(5, RewardKind::StakerRewards));
+
+		// WHEN: the hint is right, or is about another era with the same pot, THEN: it is named.
+		assert!(is_named_with(5 + POT_POOL_SIZE, RewardKind::ValidatorSelfStake));
+		assert_eq!(System::providers(&pot), 1);
+	});
+}
+
+#[test]
 fn pot_slot_reuse_drain_then_recreate_is_idempotent() {
 	// Drain must keep the slot alive, and a subsequent `create()` on a future
 	// era sharing the same slot must not double-increment the provider.

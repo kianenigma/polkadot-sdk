@@ -9168,8 +9168,8 @@ mod hold_migration {
 
 			// previously the virtual nominator had a provider inc by the delegation system as
 			// well as a consumer by this pallet.
-			System::inc_providers(&200);
-			System::inc_consumers(&200).expect("has provider, can consume");
+			System::add_test_provider(&200);
+			System::add_test_consumer(&200).expect("has provider, can consume");
 
 			hypothetically!({
 				// migrate 200
@@ -9189,7 +9189,7 @@ mod hold_migration {
 
 			hypothetically!({
 				// 200 has an erroneously extra provider
-				System::inc_providers(&200);
+				System::add_test_provider(&200);
 
 				// causes migration to fail.
 				assert_noop!(

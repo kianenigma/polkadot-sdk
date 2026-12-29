@@ -796,7 +796,7 @@ fn encumber(account_id: &<Test as frame_system::Config>::AccountId, encumbrance:
 			assert_ok!(Balances::set_freeze(&foreign_freeze(), account_id, amount));
 		},
 		Encumbrance::Consumer => {
-			assert_ok!(System::inc_consumers(account_id));
+			assert_ok!(System::add_test_consumer(account_id));
 		},
 	}
 }

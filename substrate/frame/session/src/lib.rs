@@ -491,7 +491,10 @@ pub trait SessionInterface {
 #[frame_support::pallet]
 pub mod pallet {
 	use super::*;
-	use frame_support::pallet_prelude::*;
+	use frame_support::{
+		pallet_prelude::*,
+		traits::{AccountReference, ReferenceKind},
+	};
 	use frame_system::pallet_prelude::*;
 
 	/// The in-code storage version.
@@ -503,7 +506,7 @@ pub mod pallet {
 	pub struct Pallet<T>(_);
 
 	#[pallet::config]
-	pub trait Config: frame_system::Config {
+	pub trait Config: frame_system::Config<RuntimeReferenceReason: From<ReferenceReason>> {
 		/// The overarching event type.
 		#[allow(deprecated)]
 		type RuntimeEvent: From<Event<Self>> + IsType<<Self as frame_system::Config>::RuntimeEvent>;
@@ -596,12 +599,12 @@ pub mod pallet {
 			{
 				Pallet::<T>::inner_set_keys(&val, keys)
 					.expect("genesis config must not contain duplicates; qed");
-				if frame_system::Pallet::<T>::inc_consumers_without_limit(&account).is_err() {
-					// This will leak a provider reference, however it only happens once (at
-					// genesis) so it's really not a big deal and we assume that the user wants to
-					// do this since it's the only way a non-endowed account can contain a session
-					// key.
-					frame_system::Pallet::<T>::inc_providers(&account);
+				if frame_system::Pallet::<T>::add_reference(&account, ReferenceReason::Keys)
+					.is_err()
+				{
+					// The account does not exist. Its keys are treated as if they were set from
+					// outside of this chain, where this is possible as well.
+					ExternallySetKeys::<T>::insert(&account, ());
 				}
 			}
 
@@ -641,6 +644,22 @@ pub mod pallet {
 		Keys,
 	}
 
+	/// The reasons why this pallet references an account.
+	#[pallet::composite_enum]
+	pub enum ReferenceReason {
+		/// The account has registered session keys.
+		#[codec(index = 0)]
+		Keys,
+	}
+
+	impl AccountReference for ReferenceReason {
+		fn kind(&self) -> ReferenceKind {
+			match self {
+				Self::Keys => ReferenceKind::BlockingConsumer,
+			}
+		}
+	}
+
 	/// The current set of validators.
 	#[pallet::storage]
 	pub type Validators<T: Config> = StorageValue<_, Vec<T::ValidatorId>, ValueQuery>;
@@ -677,10 +696,11 @@ pub mod pallet {
 	pub type KeyOwner<T: Config> =
 		StorageMap<_, Twox64Concat, (KeyTypeId, Vec<u8>), T::ValidatorId, OptionQuery>;
 
-	/// Accounts whose keys were set via `SessionInterface` (external path) without
-	/// incrementing the consumer reference or placing a key deposit. `do_purge_keys`
-	/// only decrements consumers for accounts that were registered through the local
-	/// session pallet.
+	/// Accounts that are not referenced for their keys, and have no key deposit.
+	///
+	/// Either the keys were set via `SessionInterface` (external path), or the account did not
+	/// exist at genesis. `do_purge_keys` only removes the reference of accounts that were
+	/// registered through the local session pallet.
 	#[pallet::storage]
 	pub type ExternallySetKeys<T: Config> =
 		StorageMap<_, Twox64Concat, T::AccountId, (), OptionQuery>;
@@ -977,32 +997,44 @@ impl<T: Config> Pallet<T> {
 		let who = T::ValidatorIdOf::convert(account.clone())
 			.ok_or(Error::<T>::NoAssociatedValidatorId)?;
 
-		// Only check consumer capacity when we will actually increment the consumer
-		// count: first-time local registration or external-to-local transition.
-		// Key rotation for an existing locally-managed validator does not need this.
-		let needs_new_consumer =
+		// Only check whether the account can be referenced when we will actually do so: first-time
+		// local registration or external-to-local transition. Key rotation for an existing
+		// locally-managed validator does not need this.
+		let needs_new_reference =
 			!NextKeys::<T>::contains_key(&who) || ExternallySetKeys::<T>::contains_key(account);
-		if needs_new_consumer {
-			ensure!(frame_system::Pallet::<T>::can_inc_consumer(account), Error::<T>::NoAccount);
+		if needs_new_reference {
+			ensure!(
+				frame_system::Pallet::<T>::can_add_reference(account, ReferenceReason::Keys),
+				Error::<T>::NoAccount
+			);
 		}
 
-		let old_keys = Self::inner_set_keys(&who, keys)?;
+		Self::ensure_keys_available(&who, &keys)?;
 
-		// Place deposit and increment consumer if this is a new local registration,
+		// Reference the account and place deposit if this is a new local registration,
 		// or if transitioning from external to local management.
 		// We also clear `ExternallySetKeys` if set.
-		let needs_local_setup =
-			old_keys.is_none() || ExternallySetKeys::<T>::take(account).is_some();
-		if needs_local_setup {
+		if needs_new_reference {
+			frame_system::Pallet::<T>::add_reference(account, ReferenceReason::Keys)?;
 			let deposit = T::KeyDeposit::get();
 			if !deposit.is_zero() {
 				T::Currency::hold(&HoldReason::Keys.into(), account, deposit)?;
 			}
-
-			let assertion = frame_system::Pallet::<T>::inc_consumers(account).is_ok();
-			debug_assert!(assertion, "can_inc_consumer() returned true; no change since; qed");
+			ExternallySetKeys::<T>::remove(account);
 		}
+		Self::write_keys(&who, keys);
 
+		Ok(())
+	}
+
+	/// Ensure that none of the `keys` belongs to a validator other than `who`.
+	fn ensure_keys_available(who: &T::ValidatorId, keys: &T::Keys) -> DispatchResult {
+		for id in T::Keys::key_ids() {
+			ensure!(
+				Self::key_owner(*id, keys.get_raw(*id)).map_or(true, |owner| &owner == who),
+				Error::<T>::DuplicatedKey,
+			);
+		}
 		Ok(())
 	}
 
@@ -1016,17 +1048,14 @@ impl<T: Config> Pallet<T> {
 		who: &T::ValidatorId,
 		keys: T::Keys,
 	) -> Result<Option<T::Keys>, DispatchError> {
+		// ensure keys are without duplication.
+		Self::ensure_keys_available(who, &keys)?;
+		Ok(Self::write_keys(who, keys))
+	}
+
+	/// Replace the keys of `who`, and return the old ones.
+	fn write_keys(who: &T::ValidatorId, keys: T::Keys) -> Option<T::Keys> {
 		let old_keys = Self::load_keys(who);
-
-		for id in T::Keys::key_ids() {
-			let key = keys.get_raw(*id);
-
-			// ensure keys are without duplication.
-			ensure!(
-				Self::key_owner(*id, key).map_or(true, |owner| &owner == who),
-				Error::<T>::DuplicatedKey,
-			);
-		}
 
 		for id in T::Keys::key_ids() {
 			let key = keys.get_raw(*id);
@@ -1043,10 +1072,16 @@ impl<T: Config> Pallet<T> {
 		}
 
 		Self::put_keys(who, &keys);
-		Ok(old_keys)
+		old_keys
 	}
 
 	fn do_purge_keys(account: &T::AccountId, who: &T::ValidatorId) -> DispatchResult {
+		ensure!(NextKeys::<T>::contains_key(who), Error::<T>::NoKeys);
+		if !ExternallySetKeys::<T>::contains_key(account) {
+			// The account was referenced locally via `do_set_keys`.
+			frame_system::Pallet::<T>::remove_reference(account, ReferenceReason::Keys)?;
+		}
+
 		let old_keys = Self::take_keys(who).ok_or(Error::<T>::NoKeys)?;
 		for id in T::Keys::key_ids() {
 			let key_data = old_keys.get_raw(*id);
@@ -1060,10 +1095,7 @@ impl<T: Config> Pallet<T> {
 			frame_support::traits::tokens::Precision::BestEffort,
 		);
 
-		if ExternallySetKeys::<T>::take(account).is_none() {
-			// Consumer was incremented locally via `do_set_keys`, so decrement it.
-			frame_system::Pallet::<T>::dec_consumers(account);
-		}
+		ExternallySetKeys::<T>::remove(account);
 
 		Ok(())
 	}
@@ -1190,6 +1222,13 @@ impl<T: Config> Pallet<T> {
 		}
 	}
 
+	/// Whether the account `who` has to be referenced for its keys.
+	fn has_referenced_keys(who: &T::AccountId) -> bool {
+		let has_keys = T::ValidatorIdOf::convert(who.clone())
+			.is_some_and(|validator| NextKeys::<T>::contains_key(&validator));
+		has_keys && !ExternallySetKeys::<T>::contains_key(who)
+	}
+
 	#[cfg(any(test, feature = "try-runtime"))]
 	pub fn do_try_state() -> Result<(), sp_runtime::TryRuntimeError> {
 		// Ensure that the validators are sorted
@@ -1197,7 +1236,9 @@ impl<T: Config> Pallet<T> {
 			DisabledValidators::<T>::get().windows(2).all(|pair| pair[0].0 <= pair[1].0),
 			"DisabledValidators is not sorted"
 		);
-		Ok(())
+		frame_system::Pallet::<T>::ensure_references(ReferenceReason::Keys, |who| {
+			Self::has_referenced_keys(who).into()
+		})
 	}
 }
 
@@ -1271,7 +1312,7 @@ impl<T: Config + historical::Config> SessionInterface for Pallet<T> {
 				account,
 				frame_support::traits::tokens::Precision::BestEffort,
 			);
-			frame_system::Pallet::<T>::dec_consumers(account);
+			frame_system::Pallet::<T>::remove_reference(account, ReferenceReason::Keys)?;
 		}
 		ExternallySetKeys::<T>::insert(account, ());
 		Ok(())
@@ -1309,5 +1350,15 @@ impl<T: Config, Inner: FindAuthor<u32>> FindAuthor<T::ValidatorId>
 
 		let validators = Validators::<T>::get();
 		validators.get(i as usize).cloned()
+	}
+}
+
+impl<T: Config> frame_system::NameReferences<T> for Pallet<T> {
+	type Hints = ();
+
+	fn name_references(who: &T::AccountId, _: &(), naming: &mut frame_system::Naming<T>) {
+		if Self::has_referenced_keys(who) {
+			naming.name(ReferenceReason::Keys);
+		}
 	}
 }

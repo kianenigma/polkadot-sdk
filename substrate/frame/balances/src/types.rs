@@ -22,7 +22,7 @@ use codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use core::ops::BitOr;
 use frame_support::traits::{Imbalance, LockIdentifier, OnUnbalanced, WithdrawReasons};
 use scale_info::TypeInfo;
-use sp_runtime::Saturating;
+use sp_runtime::{traits::Zero, Saturating};
 
 /// Simplified reasons for withdrawing balance.
 #[derive(
@@ -156,6 +156,14 @@ impl<Balance: Saturating + Copy + Ord> AccountData<Balance> {
 	/// The total balance in this account including any that is reserved and ignoring any frozen.
 	pub fn total(&self) -> Balance {
 		self.free.saturating_add(self.reserved)
+	}
+
+	/// Whether any balance is held, reserved, frozen or locked.
+	pub(crate) fn is_encumbered(&self) -> bool
+	where
+		Balance: Zero,
+	{
+		!self.reserved.is_zero() || !self.frozen.is_zero()
 	}
 }
 

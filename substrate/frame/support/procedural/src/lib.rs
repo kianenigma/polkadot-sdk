@@ -594,7 +594,7 @@ pub fn stored(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///     type OnKilledAccount = ();
 ///     type SystemWeightInfo = ();
 ///     type SS58Prefix = ();
-///     type MaxConsumers = frame_support::traits::ConstU32<16>;
+///     type MaxEvictable = frame_support::traits::ConstU32<16>;
 /// }
 /// ```
 ///
@@ -627,7 +627,7 @@ pub fn stored(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///     type OnKilledAccount = <TestDefaultConfig as DefaultConfig>::OnKilledAccount;
 ///     type SystemWeightInfo = <TestDefaultConfig as DefaultConfig>::SystemWeightInfo;
 ///     type SS58Prefix = <TestDefaultConfig as DefaultConfig>::SS58Prefix;
-///     type MaxConsumers = <TestDefaultConfig as DefaultConfig>::MaxConsumers;
+///     type MaxEvictable = <TestDefaultConfig as DefaultConfig>::MaxEvictable;
 /// }
 /// ```
 ///
@@ -739,7 +739,7 @@ pub fn no_default_bounds(_: TokenStream, _: TokenStream) -> TokenStream {
 /// 	type BlockLength = ();
 /// 	...
 /// 	type SS58Prefix = ();
-/// 	type MaxConsumers = frame_support::traits::ConstU32<16>;
+/// 	type MaxEvictable = frame_support::traits::ConstU32<16>;
 /// }
 /// ```
 ///
@@ -818,6 +818,7 @@ pub fn inject_runtime_type(_: TokenStream, tokens: TokenStream) -> TokenStream {
 		item.ident != "RuntimeOrigin" &&
 		item.ident != "RuntimeHoldReason" &&
 		item.ident != "RuntimeFreezeReason" &&
+		item.ident != "RuntimeReferenceReason" &&
 		item.ident != "RuntimeParameters" &&
 		item.ident != "PalletInfo"
 	{

@@ -178,6 +178,8 @@ use sp_runtime::{
 	ArithmeticError, DispatchError, TokenError,
 };
 
+#[cfg(any(feature = "try-runtime", test))]
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::{fmt::Debug, marker::PhantomData};
 use frame_support::{
@@ -192,8 +194,9 @@ use frame_support::{
 			WithdrawConsequence,
 		},
 		BalanceStatus::Reserved,
-		Currency, EnsureOriginWithArg, Incrementable, ReservableCurrency, StoredMap,
+		ConstU32, Currency, EnsureOriginWithArg, Incrementable, ReservableCurrency, StoredMap,
 	},
+	BoundedVec,
 };
 use frame_system::Config as SystemConfig;
 
@@ -339,7 +342,10 @@ pub mod pallet {
 	use codec::HasCompact;
 	use frame_support::{
 		pallet_prelude::*,
-		traits::{tokens::ProvideAssetReserves, AccountTouch, ContainsPair},
+		traits::{
+			tokens::ProvideAssetReserves, AccountReference, AccountTouch, ContainsPair,
+			ReferenceKind, VariantCount,
+		},
 	};
 	use frame_system::pallet_prelude::*;
 
@@ -405,7 +411,9 @@ pub mod pallet {
 
 	#[pallet::config(with_default)]
 	/// The module configuration trait.
-	pub trait Config<I: 'static = ()>: frame_system::Config {
+	pub trait Config<I: 'static = ()>:
+		frame_system::Config<RuntimeReferenceReason: From<ReferenceReason<I>>>
+	{
 		/// The overarching event type.
 		#[pallet::no_default_bounds]
 		#[allow(deprecated)]
@@ -791,6 +799,31 @@ pub mod pallet {
 		BurnedDebt { asset_id: T::AssetId, amount: T::Balance },
 	}
 
+	/// The reasons why this pallet references an account.
+	#[pallet::composite_enum]
+	pub enum ReferenceReason<I: 'static = ()> {
+		/// The account has a balance of a non-sufficient asset. Once for each of them.
+		#[codec(index = 0)]
+		Asset,
+		/// The account has a balance of a sufficient asset. Once for each of them.
+		#[codec(index = 1)]
+		SufficientAsset,
+	}
+
+	impl<I: 'static> AccountReference for ReferenceReason<I>
+	where
+		Self: VariantCount + Encode + Decode + Copy + Eq,
+	{
+		fn kind(&self) -> ReferenceKind {
+			match self {
+				Self::Asset => ReferenceKind::EvictableConsumer,
+				Self::SufficientAsset => ReferenceKind::Sufficient,
+				// Hidden variant of enums with an instance, which is never created.
+				Self::__Ignore(_) => ReferenceKind::BlockingConsumer,
+			}
+		}
+	}
+
 	#[pallet::error]
 	pub enum Error<T, I = ()> {
 		/// Account balance must be greater than or equal to the transfer amount.
@@ -809,9 +842,9 @@ pub mod pallet {
 		BadWitness,
 		/// Minimum balance should be non-zero.
 		MinBalanceZero,
-		/// Unable to increment the consumer reference counters on the account. Either no provider
-		/// reference exists to allow a non-zero balance of a non-self-sufficient asset, or one
-		/// fewer then the maximum number of consumers has been reached.
+		/// Unable to reference the account in `system`. Either no provider reference exists to
+		/// allow a non-zero balance of a non-self-sufficient asset, or the account does not accept
+		/// it, or it has the maximum number of them.
 		UnavailableConsumer,
 		/// Invalid metadata given.
 		BadMetadata,
@@ -2047,7 +2080,8 @@ pub mod pallet {
 			match Asset::<T, I>::get(&asset) {
 				// refer to the [`Self::new_account`] function for more details.
 				Some(info) if info.is_sufficient => false,
-				Some(_) if frame_system::Pallet::<T>::can_accrue_consumers(who, 2) => false,
+				// Leave room for one more, since this is often asked about a few assets at once.
+				Some(_) if Self::has_room_for_assets(who, 2) => false,
 				Some(_) => !Account::<T, I>::contains_key(asset, who),
 				_ => true,
 			}
@@ -2114,7 +2148,7 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 					calculated_supply.saturating_add(account.balance).saturating_add(held);
 				calculated_accounts += 1;
 
-				if matches!(account.reason, ExistenceReason::Sufficient) {
+				if account.reason.is_sufficient() {
 					calculated_sufficients += 1;
 				}
 
@@ -2164,8 +2198,60 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 				return Err("Asset approvals count mismatch".into());
 			}
 		}
-		Ok(())
+		Self::check_references()
+	}
+
+	/// The number of references of an account matches the number of its assets. Those that do not
+	/// have a name yet are not checked, see [`ExistenceReason`].
+	fn check_references() -> Result<(), sp_runtime::TryRuntimeError> {
+		let mut assets = BTreeMap::<T::AccountId, (u32, u32)>::new();
+		for (_, who, account) in Account::<T, I>::iter() {
+			match account.reason {
+				ExistenceReason::EvictableConsumer => assets.entry(who).or_default().0 += 1,
+				ExistenceReason::SelfSufficient => assets.entry(who).or_default().1 += 1,
+				_ => {},
+			}
+		}
+		let expected = |who: &T::AccountId| assets.get(who).copied().unwrap_or_default();
+		frame_system::Pallet::<T>::ensure_references(ReferenceReason::<I>::Asset, |who| {
+			expected(who).0
+		})?;
+		frame_system::Pallet::<T>::ensure_references(ReferenceReason::<I>::SufficientAsset, |who| {
+			expected(who).1
+		})
 	}
 }
 
 sp_core::generate_feature_enabled_macro!(runtime_benchmarks_enabled, feature = "runtime-benchmarks", $);
+
+/// The assets of an account cannot be found by the account, so the hint is a list of them.
+impl<T: Config<I>, I: 'static> frame_system::NameReferences<T> for Pallet<T, I> {
+	type Hints = BoundedVec<T::AssetId, ConstU32<64>>;
+
+	fn name_references(
+		who: &T::AccountId,
+		assets: &Self::Hints,
+		naming: &mut frame_system::Naming<T>,
+	) {
+		for id in assets {
+			Account::<T, I>::mutate_exists(id, who, |maybe_account| {
+				let Some(account) = maybe_account.as_mut() else { return };
+				match account.reason {
+					ExistenceReason::Consumer => {
+						account.reason = ExistenceReason::EvictableConsumer;
+						naming.name(ReferenceReason::<I>::Asset);
+					},
+					ExistenceReason::Sufficient => {
+						account.reason = ExistenceReason::SelfSufficient;
+						naming.name(ReferenceReason::<I>::SufficientAsset);
+					},
+					ExistenceReason::EvictableConsumer |
+					ExistenceReason::SelfSufficient |
+					ExistenceReason::DepositHeld(..) |
+					ExistenceReason::DepositRefunded |
+					ExistenceReason::DepositFrom(..) => {},
+				}
+			});
+		}
+	}
+}

@@ -426,13 +426,12 @@ where
 
 		let result = match Self::try_mutate_account_handling_dust(
 			who,
-			false,
 			|account, _is_new| -> Result<(Self::NegativeImbalance, Self::Balance), DispatchError> {
 				// Best value is the most amount we can slash following liveness rules.
 				let ed = T::ExistentialDeposit::get();
-				let actual = match system::Pallet::<T>::can_dec_provider(who) {
-					true => value.min(account.free),
-					false => value.min(account.free.saturating_sub(ed)),
+				let actual = match Self::balance_is_required(who) {
+					true => value.min(account.free.saturating_sub(ed)),
+					false => value.min(account.free),
 				};
 				account.free.saturating_reduce(actual);
 				let remaining = value.saturating_sub(actual);
@@ -464,7 +463,6 @@ where
 
 		Self::try_mutate_account_handling_dust(
 			who,
-			false,
 			|account, is_new| -> Result<Self::PositiveImbalance, DispatchError> {
 				ensure!(!is_new, Error::<T, I>::DeadAccount);
 				account.free = account.free.checked_add(&value).ok_or(ArithmeticError::Overflow)?;
@@ -490,10 +488,12 @@ where
 
 		Self::try_mutate_account_handling_dust(
 			who,
-			false,
 			|account, is_new| -> Result<Self::PositiveImbalance, DispatchError> {
 				let ed = T::ExistentialDeposit::get();
-				ensure!(value >= ed || !is_new, Error::<T, I>::ExistentialDeposit);
+				ensure!(
+					value >= ed || !is_new || Self::can_be_below_ed(who),
+					Error::<T, I>::ExistentialDeposit
+				);
 
 				// defensive only: overflow should never happen, however in case it does, then this
 				// operation is a no-op.
@@ -524,7 +524,6 @@ where
 
 		Self::try_mutate_account_handling_dust(
 			who,
-			false,
 			|account, _| -> Result<Self::NegativeImbalance, DispatchError> {
 				let new_free_account =
 					account.free.checked_sub(&value).ok_or(Error::<T, I>::InsufficientBalance)?;
@@ -552,7 +551,6 @@ where
 	) -> SignedImbalance<Self::Balance, Self::PositiveImbalance> {
 		Self::try_mutate_account_handling_dust(
 			who,
-			false,
 			|account,
 			 is_new|
 			 -> Result<SignedImbalance<Self::Balance, Self::PositiveImbalance>, DispatchError> {
@@ -564,7 +562,10 @@ where
 				// equal and opposite cause (returned as an Imbalance), then in the
 				// instance that there's no other accounts on the system at all, we might
 				// underflow the issuance and our arithmetic will be off.
-				ensure!(value >= ed || !is_new, Error::<T, I>::ExistentialDeposit);
+				ensure!(
+					value >= ed || !is_new || Self::can_be_below_ed(who),
+					Error::<T, I>::ExistentialDeposit
+				);
 
 				let imbalance = if account.free <= value {
 					SignedImbalance::Positive(PositiveImbalance::new(value - account.free))
@@ -629,7 +630,7 @@ where
 			return Ok(());
 		}
 
-		Self::try_mutate_account_handling_dust(who, false, |account, _| -> DispatchResult {
+		Self::try_mutate_account_handling_dust(who, |account, _| -> DispatchResult {
 			account.free =
 				account.free.checked_sub(&value).ok_or(Error::<T, I>::InsufficientBalance)?;
 			account.reserved =
@@ -710,7 +711,7 @@ where
 		}
 
 		let max = Self::max_reserved_touchable(who, id);
-		let actual = match Self::mutate_account_handling_dust(who, false, |account| {
+		let actual = match Self::mutate_account_handling_dust(who, |account| {
 			let actual = value.min(max).min(account.reserved);
 			account.reserved -= actual;
 			// defensive only: this can never fail since total issuance which is at least
@@ -749,7 +750,7 @@ where
 		//   account is attempted to be illegally destroyed.
 
 		let max = Self::max_reserved_touchable(who, id);
-		match Self::mutate_account_handling_dust(who, false, |account| {
+		match Self::mutate_account_handling_dust(who, |account| {
 			let actual = value.min(max).min(account.reserved);
 			account.reserved.saturating_reduce(actual);
 

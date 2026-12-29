@@ -27,7 +27,7 @@ use frame_support::{
 	traits::{
 		fungible::{Inspect, Mutate},
 		tokens::Preservation,
-		Get, OnRuntimeUpgrade, UncheckedOnRuntimeUpgrade,
+		Get, OnRuntimeUpgrade, ReferenceKind, UncheckedOnRuntimeUpgrade,
 	},
 	PalletId,
 };
@@ -115,7 +115,7 @@ impl<T: Config, S: Get<PalletId>, K: Get<RewardKind>> OnRuntimeUpgrade
 			}
 
 			// Try to release the old drained account so it can be reaped.
-			let _ = frame_system::Pallet::<T>::dec_providers(&old);
+			frame_system::Pallet::<T>::remove_unnamed(&old, ReferenceKind::Provider, 1);
 			weight.saturating_accrue(T::DbWeight::get().writes(1));
 			migrated.saturating_accrue(1);
 		}

@@ -247,7 +247,14 @@ fn submitted_transaction_should_be_valid() {
 			free: ExistentialDeposit::get() * 10,
 			..Default::default()
 		};
-		let account = frame_system::AccountInfo { providers: 1, data, ..Default::default() };
+		let account = frame_system::AccountInfo {
+			references: frame_system::StoredReferences::Unnamed(frame_system::UnnamedCounts {
+				providers: 1,
+				..Default::default()
+			}),
+			nonce: Default::default(),
+			data,
+		};
 		<frame_system::Account<Runtime>>::insert(&address, account);
 
 		// check validity

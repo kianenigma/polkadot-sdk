@@ -143,7 +143,7 @@ mod v3 {
 	impl<T: Config> UncheckedOnRuntimeUpgrade for MigrateToV3Impl<T> {
 		fn on_runtime_upgrade() -> frame_support::weights::Weight {
 			let acc = Pallet::<T>::account_id();
-			System::<T>::inc_providers(&acc);
+			let _ = System::<T>::add_reference(&acc, ReferenceReason::Pot);
 			// calculate and return migration weights
 			T::DbWeight::get().writes(1)
 		}

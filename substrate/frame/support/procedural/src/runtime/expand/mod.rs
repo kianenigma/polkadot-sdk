@@ -227,6 +227,8 @@ fn construct_runtime_final_expansion(
 		}
 	}
 
+	// Always generated, since every `frame_system::Config` needs it.
+	let reference_reason = expand::expand_outer_reference_reason(&pallets, &scrate);
 	let all_pallets = decl_all_pallets(&name, &pallets);
 	let pallet_to_index = decl_pallet_runtime_setup(&name, &pallets, &scrate);
 
@@ -316,6 +318,8 @@ fn construct_runtime_final_expansion(
 		#hold_reason
 
 		#lock_id
+
+		#reference_reason
 
 		#slash_reason
 

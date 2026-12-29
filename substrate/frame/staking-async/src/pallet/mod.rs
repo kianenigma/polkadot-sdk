@@ -72,7 +72,11 @@ pub mod pallet {
 	};
 	use codec::HasCompact;
 	use frame_election_provider_support::{ElectionDataProvider, PageIndex};
-	use frame_support::{traits::ConstBool, weights::WeightMeter, DefaultNoBound, PalletError};
+	use frame_support::{
+		traits::{AccountReference, ConstBool, ReferenceKind},
+		weights::WeightMeter,
+		DefaultNoBound, PalletError,
+	};
 
 	/// Dimensionless weight from the validator self-stake incentive curve. Same underlying type as
 	/// `BalanceOf<T>` for arithmetic compatibility, but represents the output of the sqrt weight
@@ -121,7 +125,7 @@ pub mod pallet {
 	}
 
 	#[pallet::config(with_default)]
-	pub trait Config: frame_system::Config {
+	pub trait Config: frame_system::Config<RuntimeReferenceReason: From<ReferenceReason>> {
 		/// The old trait for staking balance. Deprecated and only used for migrating old ledgers.
 		#[pallet::no_default]
 		type OldCurrency: InspectLockableCurrency<
@@ -443,6 +447,22 @@ pub mod pallet {
 		/// Notified with the validators of each era when it becomes active.
 		#[pallet::no_default_bounds]
 		type OnEraStart: OnEraStart<Self::AccountId>;
+	}
+
+	/// The reasons why this pallet references an account.
+	#[pallet::composite_enum]
+	pub enum ReferenceReason {
+		/// The account holds the rewards of an era.
+		#[codec(index = 0)]
+		EraPot,
+	}
+
+	impl AccountReference for ReferenceReason {
+		fn kind(&self) -> ReferenceKind {
+			match self {
+				Self::EraPot => ReferenceKind::SystemProvider { accept_evictable: false },
+			}
+		}
 	}
 
 	/// A reason for placing a hold on funds.

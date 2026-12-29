@@ -34,7 +34,7 @@ use frame_support::{
 	traits::{
 		fungible::{Balanced, Inspect, Mutate},
 		tokens::{Fortitude, Precision, Preservation},
-		OnUnbalanced,
+		Defensive, OnUnbalanced,
 	},
 };
 use sp_runtime::{
@@ -75,9 +75,10 @@ impl<T: Config> EraRewardManager<T> {
 			"Era pots should only be created when DisableMinting is true"
 		);
 		let pot_account = T::RewardPots::pot_account(RewardPot::Era(era, kind));
-		if frame_system::Pallet::<T>::providers(&pot_account) == 0 {
-			frame_system::Pallet::<T>::inc_providers(&pot_account);
-		}
+		// The pot might be older than the names of references.
+		frame_system::Pallet::<T>::name_reference(&pot_account, ReferenceReason::EraPot);
+		let _ = frame_system::Pallet::<T>::add_reference(&pot_account, ReferenceReason::EraPot)
+			.defensive();
 		pot_account
 	}
 
@@ -225,6 +226,22 @@ impl<T: Config> EraRewardManager<T> {
 	pub(crate) fn cleanup_era(era: EraIndex) {
 		Self::drain(era, RewardKind::StakerRewards);
 		Self::drain(era, RewardKind::ValidatorSelfStake);
+	}
+}
+
+/// The era of a pot cannot be found by its account, so it is the hint.
+impl<T: Config> frame_system::NameReferences<T> for crate::Pallet<T> {
+	type Hints = Option<(EraIndex, RewardKind)>;
+
+	fn name_references(
+		who: &T::AccountId,
+		pot: &Self::Hints,
+		naming: &mut frame_system::Naming<T>,
+	) {
+		let account = |(era, kind)| T::RewardPots::pot_account(RewardPot::Era(era, kind));
+		if pot.map(account).as_ref() == Some(who) {
+			naming.name(ReferenceReason::EraPot);
+		}
 	}
 }
 

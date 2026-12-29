@@ -20,6 +20,7 @@ use super::*;
 use frame_support::traits::{
 	tokens::{
 		Fortitude,
+		Precision::{self, BestEffort},
 		Preservation::{self, Preserve, Protect},
 		Provenance::{self, Minted},
 	},
@@ -60,10 +61,12 @@ impl<T: Config<I>, I: 'static> fungible::Inspect<T::AccountId> for Pallet<T, I> 
 		if preservation == Preserve
 			// ..or we don't want the account to die and our provider ref is needed for it to live..
 			|| preservation == Protect && !a.free.is_zero() &&
-				frame_system::Pallet::<T>::providers(who) == 1
+				frame_system::Pallet::<T>::is_sole_provider(
+					who,
+					ReferenceReason::<I>::ExistentialDeposit,
+				)
 			// ..or we don't care about the account dying but our provider ref is required..
-			|| preservation == Expendable && !a.free.is_zero() &&
-				!frame_system::Pallet::<T>::can_dec_provider(who)
+			|| preservation == Expendable && !a.free.is_zero() && Self::balance_is_required(who)
 		{
 			// ..then the ED needed..
 			untouchable = untouchable.max(T::ExistentialDeposit::get());
@@ -87,7 +90,9 @@ impl<T: Config<I>, I: 'static> fungible::Inspect<T::AccountId> for Pallet<T, I> 
 		let account = Self::account(who);
 		let new_free = match account.free.checked_add(&amount) {
 			None => return DepositConsequence::Overflow,
-			Some(x) if x < T::ExistentialDeposit::get() => return DepositConsequence::BelowMinimum,
+			Some(x) if x < T::ExistentialDeposit::get() && !Self::can_be_below_ed(who) => {
+				return DepositConsequence::BelowMinimum
+			},
 			Some(x) => x,
 		};
 
@@ -130,10 +135,10 @@ impl<T: Config<I>, I: 'static> fungible::Inspect<T::AccountId> for Pallet<T, I> 
 		// then this will need to adapt accordingly.
 		let ed = T::ExistentialDeposit::get();
 		let success = if new_free_balance < ed {
-			if frame_system::Pallet::<T>::can_dec_provider(who) {
-				WithdrawConsequence::ReducedToZero(new_free_balance)
-			} else {
+			if Self::balance_is_required(who) {
 				return WithdrawConsequence::WouldDie;
+			} else {
+				WithdrawConsequence::ReducedToZero(new_free_balance)
 			}
 		} else {
 			WithdrawConsequence::Success
@@ -160,7 +165,7 @@ impl<T: Config<I>, I: 'static> fungible::Unbalanced<T::AccountId> for Pallet<T, 
 	) -> Result<Option<Self::Balance>, DispatchError> {
 		let max_reduction =
 			<Self as fungible::Inspect<_>>::reducible_balance(who, Expendable, Force);
-		let (result, maybe_dust) = Self::mutate_account(who, false, |account| -> DispatchResult {
+		let (result, maybe_dust) = Self::mutate_account(who, |account| -> DispatchResult {
 			// Make sure the reduction (if there is one) is no more than the maximum allowed.
 			let reduction = account.free.saturating_sub(amount);
 			ensure!(reduction <= max_reduction, Error::<T, I>::InsufficientBalance);
@@ -170,6 +175,37 @@ impl<T: Config<I>, I: 'static> fungible::Unbalanced<T::AccountId> for Pallet<T, 
 		})?;
 		result?;
 		Ok(maybe_dust)
+	}
+
+	/// Like the default implementation, except for accounts which can be below the existential
+	/// deposit.
+	fn increase_balance(
+		who: &T::AccountId,
+		amount: Self::Balance,
+		precision: Precision,
+	) -> Result<Self::Balance, DispatchError> {
+		let account = Self::account(who);
+		let new_free = if let BestEffort = precision {
+			let max_free = <T::Balance as Bounded>::max_value().saturating_sub(account.reserved);
+			account.free.saturating_add(amount).min(max_free)
+		} else {
+			account.free.checked_add(&amount).ok_or(ArithmeticError::Overflow)?
+		};
+		new_free.checked_add(&account.reserved).ok_or(ArithmeticError::Overflow)?;
+
+		if new_free < T::ExistentialDeposit::get() && !Self::can_be_below_ed(who) {
+			return if let BestEffort = precision {
+				Ok(Default::default())
+			} else {
+				Err(TokenError::BelowMinimum.into())
+			};
+		}
+		if new_free != account.free {
+			if let Some(dust) = Self::write_balance(who, new_free)? {
+				Self::handle_raw_dust(dust);
+			}
+		}
+		Ok(new_free.saturating_sub(account.free))
 	}
 
 	fn set_total_issuance(amount: Self::Balance) {
@@ -322,11 +358,10 @@ impl<T: Config<I>, I: 'static> fungible::UnbalancedHold<T::AccountId> for Pallet
 			new_account.reserved.checked_sub(&delta).ok_or(ArithmeticError::Underflow)?
 		};
 
-		let (result, maybe_dust) =
-			Self::try_mutate_account(who, false, |a, _| -> DispatchResult {
-				*a = new_account;
-				Ok(())
-			})?;
+		let (result, maybe_dust) = Self::try_mutate_account(who, |a, _| -> DispatchResult {
+			*a = new_account;
+			Ok(())
+		})?;
 
 		if holds.is_empty() {
 			Holds::<T, I>::remove(who)

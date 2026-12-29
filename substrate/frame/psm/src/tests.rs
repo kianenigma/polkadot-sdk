@@ -99,7 +99,7 @@ mod mint {
 			let mint_amount = 1000 * INTERNAL_UNIT;
 			// The external asset balance is the only reference that keeps `who` alive.
 			fund_external_asset(USDC_ASSET_ID, who.clone(), mint_amount);
-			assert_eq!(System::reference_count(&who), 1);
+			assert_eq!(System::providers(&who) + System::sufficients(&who), 1);
 			System::inc_account_nonce(&who);
 
 			assert_ok!(Psm::mint(
@@ -113,7 +113,7 @@ mod mint {
 			// The whole external balance is spent, so only the minted internal asset keeps
 			// `who` alive now.
 			assert_eq!(get_asset_balance(USDC_ASSET_ID, who.clone()), 0);
-			assert_eq!(System::reference_count(&who), 1);
+			assert_eq!(System::providers(&who) + System::sufficients(&who), 1);
 			assert_eq!(System::account_nonce(&who), 1);
 		});
 	}
@@ -515,7 +515,7 @@ mod redeem {
 			let redeem_amount = 1000 * INTERNAL_UNIT;
 			// The internal asset balance is the only reference that keeps `who` alive.
 			fund_internal(who.clone(), redeem_amount);
-			assert_eq!(System::reference_count(&who), 1);
+			assert_eq!(System::providers(&who) + System::sufficients(&who), 1);
 			System::inc_account_nonce(&who);
 
 			assert_ok!(Psm::redeem(
@@ -529,7 +529,7 @@ mod redeem {
 			// The whole internal balance is spent, so only the received external asset keeps
 			// `who` alive now.
 			assert_eq!(get_asset_balance(INTERNAL_ASSET_ID, who.clone()), 0);
-			assert_eq!(System::reference_count(&who), 1);
+			assert_eq!(System::providers(&who) + System::sufficients(&who), 1);
 			assert_eq!(System::account_nonce(&who), 1);
 		});
 	}

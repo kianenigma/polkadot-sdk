@@ -46,7 +46,7 @@ where
 	T::Fungibles: FungiblesCreate<T::AccountId>,
 {
 	let admin: T::AccountId = whitelisted_caller();
-	let _ = frame_system::Pallet::<T>::inc_providers(&admin);
+	let _ = frame_system::Pallet::<T>::add_test_provider(&admin);
 	let internal_id: T::AssetId = T::BenchmarkHelper::get_asset_id(INTERNAL_ASSET_INDEX);
 	if !T::Fungibles::asset_exists(internal_id.clone()) {
 		let _ = T::Fungibles::create(internal_id.clone(), admin.clone(), true, 1u32.into());
@@ -72,7 +72,7 @@ where
 		)
 		.expect("benchmark PSM creation succeeds");
 		// So the reserve can receive any external asset, sufficient or not.
-		frame_system::Pallet::<T>::inc_providers(&Psm::<T>::psm_account(&internal_id));
+		frame_system::Pallet::<T>::add_test_provider(&Psm::<T>::psm_account(&internal_id));
 	}
 	(internal_id, internal_decimals)
 }
@@ -92,7 +92,7 @@ where
 	T::Fungibles: FungiblesCreate<T::AccountId>,
 {
 	let admin: T::AccountId = whitelisted_caller();
-	let _ = frame_system::Pallet::<T>::inc_providers(&admin);
+	let _ = frame_system::Pallet::<T>::add_test_provider(&admin);
 
 	let (internal_id, internal_decimals) = ensure_internal_setup::<T>();
 
@@ -304,7 +304,7 @@ mod benchmarks {
 	#[benchmark]
 	fn create_psm() -> Result<(), BenchmarkError> {
 		let caller: T::AccountId = whitelisted_caller();
-		let _ = frame_system::Pallet::<T>::inc_providers(&caller);
+		let _ = frame_system::Pallet::<T>::add_test_provider(&caller);
 
 		// A fresh internal asset.
 		let internal_id: T::AssetId = T::BenchmarkHelper::get_asset_id(INTERNAL_ASSET_INDEX + 1);

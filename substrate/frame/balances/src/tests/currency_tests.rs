@@ -129,8 +129,8 @@ fn reap_failed_due_to_provider_and_consumer() {
 		.monied(true)
 		.build_and_execute_with(|| {
 			// SCENARIO: only one provider and there are remaining consumers.
-			assert_ok!(System::inc_consumers(&1));
-			assert!(!System::can_dec_provider(&1));
+			assert_ok!(System::add_test_consumer(&1));
+			assert!(Balances::balance_is_required(&1));
 			assert_noop!(
 				<Balances as Currency<_>>::transfer(&1, &2, 10, AllowDeath),
 				TokenError::Frozen
@@ -139,9 +139,9 @@ fn reap_failed_due_to_provider_and_consumer() {
 			assert_eq!(Balances::free_balance(1), 10);
 
 			// SCENARIO: more than one provider, but will not kill account due to other provider.
-			assert_eq!(System::inc_providers(&1), frame_system::IncRefStatus::Existed);
+			assert_eq!(System::add_test_provider(&1), frame_system::AccountStatus::Exists);
 			assert_eq!(System::providers(&1), 2);
-			assert!(System::can_dec_provider(&1));
+			assert!(!Balances::balance_is_required(&1));
 			assert_ok!(<Balances as Currency<_>>::transfer(&1, &2, 10, AllowDeath));
 			assert_eq!(System::providers(&1), 1);
 			assert!(System::account_exists(&1));
@@ -416,7 +416,7 @@ fn reserved_balance_should_prevent_reclaim_count() {
 			System::inc_account_nonce(&2);
 			assert_eq!(Balances::total_balance(&2), 256 * 20);
 			assert_eq!(System::providers(&2), 1);
-			System::inc_providers(&2);
+			System::add_test_provider(&2);
 			assert_eq!(System::providers(&2), 2);
 
 			assert_ok!(Balances::reserve(&2, 256 * 19 + 1)); // account 2 becomes mostly reserved
@@ -429,10 +429,11 @@ fn reserved_balance_should_prevent_reclaim_count() {
 			assert_ok!(Balances::transfer_allow_death(Some(4).into(), 5, 256 * 1 + 0x69));
 			assert_eq!(Balances::total_balance(&5), 256 * 1 + 0x69);
 
-			assert!(Balances::slash_reserved(&2, 256 * 19 + 1).1.is_zero()); // account 2 gets slashed
+			assert!(Balances::slash_reserved(&2, 256 * 19 + 1).1.is_zero()); // account 2 gets
+																			 // slashed
 
 			// "reserve" account reduced to 255 (below ED) so account no longer consuming
-			assert_ok!(System::dec_providers(&2));
+			assert_ok!(System::remove_test_provider(&2));
 			assert_eq!(System::providers(&2), 0);
 			// account deleted
 			assert_eq!(System::account_nonce(&2), 0); // nonce zero
@@ -508,7 +509,7 @@ fn deducting_balance_should_work() {
 fn refunding_balance_should_work() {
 	ExtBuilder::default().build_and_execute_with(|| {
 		let _ = Balances::deposit_creating(&1, 42);
-		assert_ok!(Balances::mutate_account(&1, false, |a| a.reserved = 69));
+		assert_ok!(Balances::mutate_account(&1, |a| a.reserved = 69));
 		Balances::unreserve(&1, 69);
 		assert_eq!(Balances::free_balance(1), 111);
 		assert_eq!(Balances::reserved_balance(1), 0);
@@ -1086,8 +1087,8 @@ fn slash_does_not_take_from_reserve() {
 fn slash_consumed_slash_full_works() {
 	ExtBuilder::default().existential_deposit(100).build_and_execute_with(|| {
 		Balances::make_free_balance_be(&1, 1_000);
-		assert_ok!(System::inc_consumers(&1)); // <-- Reference counter added here is enough for all tests
-										 // Slashed completed in full
+		assert_ok!(System::add_test_consumer(&1)); // <-- Reference counter added here is enough for
+												   // all tests Slashed completed in full
 		assert_eq!(Balances::slash(&1, 900), (NegativeImbalance::new(900), 0));
 		// Account is still alive
 		assert!(System::account_exists(&1));
@@ -1098,8 +1099,8 @@ fn slash_consumed_slash_full_works() {
 fn slash_consumed_slash_over_works() {
 	ExtBuilder::default().existential_deposit(100).build_and_execute_with(|| {
 		Balances::make_free_balance_be(&1, 1_000);
-		assert_ok!(System::inc_consumers(&1)); // <-- Reference counter added here is enough for all tests
-										 // Slashed completed in full
+		assert_ok!(System::add_test_consumer(&1)); // <-- Reference counter added here is enough for
+												   // all tests Slashed completed in full
 		assert_eq!(Balances::slash(&1, 1_000), (NegativeImbalance::new(900), 100));
 		// Account is still alive
 		assert!(System::account_exists(&1));
@@ -1110,8 +1111,8 @@ fn slash_consumed_slash_over_works() {
 fn slash_consumed_slash_partial_works() {
 	ExtBuilder::default().existential_deposit(100).build_and_execute_with(|| {
 		Balances::make_free_balance_be(&1, 1_000);
-		assert_ok!(System::inc_consumers(&1)); // <-- Reference counter added here is enough for all tests
-										 // Slashed completed in full
+		assert_ok!(System::add_test_consumer(&1)); // <-- Reference counter added here is enough for
+												   // all tests Slashed completed in full
 		assert_eq!(Balances::slash(&1, 800), (NegativeImbalance::new(800), 0));
 		// Account is still alive
 		assert!(System::account_exists(&1));
@@ -1458,7 +1459,7 @@ fn under_backed_account_keeps_holds_backed_first() {
 		// reserve used to do. No sequence of calls can do it anymore, but accounts left in this
 		// state may still exist.
 		let under_back = |amount| {
-			assert_ok!(Balances::mutate_account(&1, false, |a| {
+			assert_ok!(Balances::mutate_account(&1, |a| {
 				a.reserved -= amount;
 				a.free += amount;
 			}));

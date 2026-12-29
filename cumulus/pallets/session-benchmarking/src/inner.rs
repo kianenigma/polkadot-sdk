@@ -38,7 +38,7 @@ mod benchmarks {
 	#[benchmark]
 	fn set_keys() -> Result<(), BenchmarkError> {
 		let caller: T::AccountId = whitelisted_caller();
-		frame_system::Pallet::<T>::inc_providers(&caller);
+		frame_system::Pallet::<T>::add_test_provider(&caller);
 		let (keys, proof) = T::generate_session_keys_and_proof(caller.clone());
 
 		<pallet_session::Pallet<T>>::ensure_can_pay_key_deposit(&caller).unwrap();
@@ -52,7 +52,7 @@ mod benchmarks {
 	#[benchmark]
 	fn purge_keys() -> Result<(), BenchmarkError> {
 		let caller: T::AccountId = whitelisted_caller();
-		frame_system::Pallet::<T>::inc_providers(&caller);
+		frame_system::Pallet::<T>::add_test_provider(&caller);
 		let (keys, proof) = T::generate_session_keys_and_proof(caller.clone());
 		<pallet_session::Pallet<T>>::ensure_can_pay_key_deposit(&caller).unwrap();
 

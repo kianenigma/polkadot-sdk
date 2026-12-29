@@ -69,7 +69,10 @@ type AccountIdLookupOf<T> = <<T as frame_system::Config>::Lookup as StaticLookup
 #[frame_support::pallet]
 pub mod pallet {
 	use super::*;
-	use frame_support::pallet_prelude::*;
+	use frame_support::{
+		pallet_prelude::*,
+		traits::{AccountReference, ReferenceKind, VariantCount},
+	};
 	use frame_system::pallet_prelude::*;
 
 	const STORAGE_VERSION: StorageVersion = StorageVersion::new(1);
@@ -95,7 +98,9 @@ pub mod pallet {
 
 	#[pallet::config]
 	/// The module configuration trait.
-	pub trait Config<I: 'static = ()>: frame_system::Config {
+	pub trait Config<I: 'static = ()>:
+		frame_system::Config<RuntimeReferenceReason: From<ReferenceReason<I>>>
+	{
 		/// The overarching event type.
 		#[allow(deprecated)]
 		type RuntimeEvent: From<Event<Self, I>>
@@ -386,6 +391,27 @@ pub mod pallet {
 		},
 	}
 
+	/// The reasons why this pallet references an account.
+	#[pallet::composite_enum]
+	pub enum ReferenceReason<I: 'static = ()> {
+		/// The account is willing to accept the ownership of a collection.
+		#[codec(index = 0)]
+		OwnershipAcceptance,
+	}
+
+	impl<I: 'static> AccountReference for ReferenceReason<I>
+	where
+		Self: VariantCount + Encode + Decode + Copy + Eq,
+	{
+		fn kind(&self) -> ReferenceKind {
+			match self {
+				Self::OwnershipAcceptance => ReferenceKind::EvictableConsumer,
+				// Hidden variant of enums with an instance, which is never created.
+				Self::__Ignore(_) => ReferenceKind::BlockingConsumer,
+			}
+		}
+	}
+
 	#[pallet::error]
 	pub enum Error<T, I = ()> {
 		/// The signing account has no permission to do the operation.
@@ -445,6 +471,17 @@ pub mod pallet {
 		/// Get the owner of the item, if the item exists.
 		pub fn collection_owner(collection: T::CollectionId) -> Option<T::AccountId> {
 			Collection::<T, I>::get(collection).map(|i| i.owner)
+		}
+	}
+
+	#[pallet::hooks]
+	impl<T: Config<I>, I: 'static> Hooks<BlockNumberFor<T>> for Pallet<T, I> {
+		#[cfg(feature = "try-runtime")]
+		fn try_state(_n: BlockNumberFor<T>) -> Result<(), sp_runtime::TryRuntimeError> {
+			frame_system::Pallet::<T>::ensure_references(
+				ReferenceReason::<I>::OwnershipAcceptance,
+				|who| OwnershipAcceptance::<T, I>::contains_key(who).into(),
+			)
 		}
 	}
 
@@ -904,8 +941,11 @@ pub mod pallet {
 				CollectionAccount::<T, I>::insert(&new_owner, &collection, ());
 
 				details.owner = new_owner.clone();
+				frame_system::Pallet::<T>::remove_reference(
+					&new_owner,
+					ReferenceReason::<I>::OwnershipAcceptance,
+				)?;
 				OwnershipAcceptance::<T, I>::remove(&new_owner);
-				frame_system::Pallet::<T>::dec_consumers(&new_owner);
 
 				Self::deposit_event(Event::OwnerChanged { collection, new_owner });
 				Ok(())
@@ -1461,10 +1501,16 @@ pub mod pallet {
 			let exists = OwnershipAcceptance::<T, I>::contains_key(&who);
 			match (exists, maybe_collection.is_some()) {
 				(false, true) => {
-					frame_system::Pallet::<T>::inc_consumers(&who)?;
+					frame_system::Pallet::<T>::add_reference(
+						&who,
+						ReferenceReason::<I>::OwnershipAcceptance,
+					)?;
 				},
 				(true, false) => {
-					frame_system::Pallet::<T>::dec_consumers(&who);
+					frame_system::Pallet::<T>::remove_reference(
+						&who,
+						ReferenceReason::<I>::OwnershipAcceptance,
+					)?;
 				},
 				_ => {},
 			}
@@ -1561,6 +1607,16 @@ pub mod pallet {
 		) -> DispatchResult {
 			let origin = ensure_signed(origin)?;
 			Self::do_buy_item(collection, item, origin, bid_price)
+		}
+	}
+}
+
+impl<T: Config<I>, I: 'static> frame_system::NameReferences<T> for Pallet<T, I> {
+	type Hints = ();
+
+	fn name_references(who: &T::AccountId, _: &(), naming: &mut frame_system::Naming<T>) {
+		if OwnershipAcceptance::<T, I>::contains_key(who) {
+			naming.name_once(ReferenceReason::<I>::OwnershipAcceptance);
 		}
 	}
 }

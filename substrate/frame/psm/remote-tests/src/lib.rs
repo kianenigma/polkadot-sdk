@@ -136,7 +136,7 @@ where
 			hook();
 		}
 
-		let _ = frame_system::Pallet::<Runtime>::inc_providers(&psm_account);
+		let _ = frame_system::Pallet::<Runtime>::add_test_provider(&psm_account);
 
 		assert_ok!(<Runtime::Fungibles as FungiblesCreate<Runtime::AccountId>>::create(
 			internal_asset_id.clone(),
@@ -205,10 +205,10 @@ where
 	);
 	let psm_account_id = pallet_psm::Pallet::<Runtime>::psm_account(&internal_asset_id);
 	if !frame_system::Pallet::<Runtime>::account_exists(&psm_account_id) {
-		let _ = frame_system::Pallet::<Runtime>::inc_providers(&psm_account_id);
+		let _ = frame_system::Pallet::<Runtime>::add_test_provider(&psm_account_id);
 	}
 	if !frame_system::Pallet::<Runtime>::account_exists(&config.fee_destination) {
-		let _ = frame_system::Pallet::<Runtime>::inc_providers(&config.fee_destination);
+		let _ = frame_system::Pallet::<Runtime>::add_test_provider(&config.fee_destination);
 	}
 	assert_ok!(pallet_psm::Pallet::<Runtime>::add_external_asset(
 		frame_system::RawOrigin::Root.into(),
@@ -237,7 +237,7 @@ where
 	// Fund test account.
 	let caller: Runtime::AccountId =
 		frame_support::PalletId(*b"py/test!").into_account_truncating();
-	let _ = frame_system::Pallet::<Runtime>::inc_providers(&caller);
+	let _ = frame_system::Pallet::<Runtime>::add_test_provider(&caller);
 
 	let unit = 10u128.pow(config.internal_asset_decimals as u32);
 

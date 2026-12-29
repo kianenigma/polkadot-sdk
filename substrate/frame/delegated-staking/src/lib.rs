@@ -180,6 +180,7 @@ use frame_system::{ensure_signed, pallet_prelude::*, RawOrigin};
 #[frame_support::pallet]
 pub mod pallet {
 	use super::*;
+	use frame_support::traits::{AccountReference, ReferenceKind};
 
 	/// The in-code storage version.
 	const STORAGE_VERSION: StorageVersion = StorageVersion::new(0);
@@ -188,7 +189,7 @@ pub mod pallet {
 	pub struct Pallet<T>(PhantomData<T>);
 
 	#[pallet::config]
-	pub trait Config: frame_system::Config {
+	pub trait Config: frame_system::Config<RuntimeReferenceReason: From<ReferenceReason>> {
 		/// The overarching event type.
 		#[allow(deprecated)]
 		type RuntimeEvent: From<Event<Self>> + IsType<<Self as frame_system::Config>::RuntimeEvent>;
@@ -214,6 +215,27 @@ pub mod pallet {
 
 		/// Core staking implementation.
 		type CoreStaking: StakingUnchecked<Balance = BalanceOf<Self>, AccountId = Self::AccountId>;
+	}
+
+	/// The reasons why this pallet references an account.
+	#[pallet::composite_enum]
+	pub enum ReferenceReason {
+		/// The account has delegated funds, which can be all that it has.
+		#[codec(index = 0)]
+		Delegator,
+		/// The account was derived by this pallet, and holds the delegation of everyone who has
+		/// not claimed it yet. See [`Pallet::generate_proxy_delegator`].
+		#[codec(index = 1)]
+		ProxyDelegator,
+	}
+
+	impl AccountReference for ReferenceReason {
+		fn kind(&self) -> ReferenceKind {
+			match self {
+				Self::Delegator => ReferenceKind::Provider,
+				Self::ProxyDelegator => ReferenceKind::SystemProvider { accept_evictable: false },
+			}
+		}
 	}
 
 	#[pallet::error]
@@ -783,7 +805,17 @@ impl<T: Config> Pallet<T> {
 
 		Self::check_delegates(ledger_map.clone())?;
 		Self::check_delegators(delegation_map, ledger_map)?;
+		Self::check_references()
+	}
 
+	fn check_references() -> Result<(), sp_runtime::TryRuntimeError> {
+		for reason in [ReferenceReason::Delegator, ReferenceReason::ProxyDelegator] {
+			frame_system::Pallet::<T>::ensure_references(reason, |who| {
+				Delegation::<T>::get(who)
+					.is_some_and(|delegation| delegation.reference_reason(who) == reason)
+					.into()
+			})?;
+		}
 		Ok(())
 	}
 
@@ -839,5 +871,15 @@ impl<T: Config> Pallet<T> {
 		}
 
 		Ok(())
+	}
+}
+
+impl<T: Config> frame_system::NameReferences<T> for Pallet<T> {
+	type Hints = ();
+
+	fn name_references(who: &T::AccountId, _: &(), naming: &mut frame_system::Naming<T>) {
+		if let Some(delegation) = Delegation::<T>::get(who) {
+			naming.name(delegation.reference_reason(who));
+		}
 	}
 }

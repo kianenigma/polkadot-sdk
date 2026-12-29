@@ -723,7 +723,7 @@ pub mod v5 {
 					// reference bumped (the feature was added together with this storage
 					// shape). Bring them in line with `add_authorizer` so a `feeless`
 					// authorizer with no balance can't be reaped between dispatches.
-					Pallet::<T>::inc_authorizer_providers(&who);
+					Pallet::<T>::add_authorizer_reference(&who);
 					Some(AuthorizerBudget {
 						quota: old.quota,
 						valid_until: old.valid_until,
@@ -734,7 +734,7 @@ pub mod v5 {
 			tracing::info!(target: LOG_TARGET, migrated, "v4->v5 migration complete");
 			// 1 read + 1 write per entry for `AllowedAuthorizers` (via `translate`),
 			// plus 1 read + 1 write per entry for `frame_system::Account` (via
-			// `inc_providers`).
+			// `add_reference`).
 			T::DbWeight::get().reads_writes(migrated.saturating_mul(2), migrated.saturating_mul(2))
 		}
 

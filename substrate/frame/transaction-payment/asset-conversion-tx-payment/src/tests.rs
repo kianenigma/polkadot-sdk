@@ -1553,10 +1553,10 @@ fn post_dispatch_ok_when_native_account_has_no_free_balance() {
 			// `free = 0` means any later `deposit(.., Exact)` with `amount < ED` returns
 			// `DepositConsequence::BelowMinimum`.
 			//
-			// `inc_providers` is needed because the caller has a consumer reference during
+			// Another provider is needed because the caller has a consumer reference during
 			// the tx lifecycle; without an extra provider, `reserve` would fail with
 			// `ConsumerRemaining` when reducing `free` to zero.
-			let _ = frame_system::Pallet::<Runtime>::inc_providers(&caller);
+			let _ = frame_system::Pallet::<Runtime>::add_test_provider(&caller);
 			assert_ok!(<Balances as ReservableCurrency<u64>>::reserve(
 				&caller,
 				free_after_withdraw

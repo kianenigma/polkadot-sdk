@@ -98,33 +98,27 @@ fn unique_datum_works() {
 #[test]
 fn stored_map_works() {
 	new_test_ext().execute_with(|| {
-		assert_eq!(System::inc_providers(&0), IncRefStatus::Created);
+		assert_eq!(System::add_test_provider(&0), AccountStatus::Created);
 		assert_ok!(System::insert(&0, 42));
-		assert!(!System::is_provider_required(&0));
+		assert!(!(System::consumers(&0) > 0));
 
 		assert_eq!(
-			Account::<Test>::get(0),
-			AccountInfo {
-				nonce: 0u64.into(),
-				providers: 1,
-				consumers: 0,
-				sufficients: 0,
-				data: 42
-			}
+			(Account::<Test>::get(0).nonce, Account::<Test>::get(0).data),
+			(0u64.into(), 42)
 		);
 
-		assert_ok!(System::inc_consumers(&0));
-		assert!(System::is_provider_required(&0));
+		assert_ok!(System::add_test_consumer(&0));
+		assert!((System::consumers(&0) > 0));
 
 		assert_ok!(System::insert(&0, 69));
-		assert!(System::is_provider_required(&0));
+		assert!((System::consumers(&0) > 0));
 
-		System::dec_consumers(&0);
-		assert!(!System::is_provider_required(&0));
+		System::remove_test_consumer(&0).unwrap();
+		assert!(!(System::consumers(&0) > 0));
 
 		assert!(Killed::get().is_empty());
 		assert_ok!(System::remove(&0));
-		assert_ok!(System::dec_providers(&0));
+		assert_ok!(System::remove_test_provider(&0));
 		assert_eq!(Killed::get(), vec![0u64]);
 	});
 }
@@ -132,63 +126,55 @@ fn stored_map_works() {
 #[test]
 fn provider_ref_handover_to_self_sufficient_ref_works() {
 	new_test_ext().execute_with(|| {
-		assert_eq!(System::inc_providers(&0), IncRefStatus::Created);
+		assert_eq!(System::add_test_provider(&0), AccountStatus::Created);
 		System::inc_account_nonce(&0);
 		assert_eq!(System::account_nonce(&0), 1u64.into());
 
 		// a second reference coming and going doesn't change anything.
-		assert_eq!(System::inc_sufficients(&0), IncRefStatus::Existed);
-		assert_eq!(System::dec_sufficients(&0), DecRefStatus::Exists);
+		assert_eq!(System::add_test_sufficient(&0), AccountStatus::Exists);
+		assert_eq!(System::remove_test_sufficient(&0), Ok(AccountStatus::Exists));
 		assert_eq!(System::account_nonce(&0), 1u64.into());
 
 		// a provider reference coming and going doesn't change anything.
-		assert_eq!(System::inc_providers(&0), IncRefStatus::Existed);
-		assert_eq!(System::dec_providers(&0).unwrap(), DecRefStatus::Exists);
+		assert_eq!(System::add_test_provider(&0), AccountStatus::Exists);
+		assert_eq!(System::remove_test_provider(&0).unwrap(), AccountStatus::Exists);
 		assert_eq!(System::account_nonce(&0), 1u64.into());
 
 		// decreasing the providers with a self-sufficient present should not delete the account
-		assert_eq!(System::inc_sufficients(&0), IncRefStatus::Existed);
-		assert_eq!(System::dec_providers(&0).unwrap(), DecRefStatus::Exists);
+		assert_eq!(System::add_test_sufficient(&0), AccountStatus::Exists);
+		assert_eq!(System::remove_test_provider(&0).unwrap(), AccountStatus::Exists);
 		assert_eq!(System::account_nonce(&0), 1u64.into());
 
 		// decreasing the sufficients should delete the account
-		assert_eq!(System::dec_sufficients(&0), DecRefStatus::Reaped);
+		assert_eq!(System::remove_test_sufficient(&0), Ok(AccountStatus::Deleted));
 		assert_eq!(System::account_nonce(&0), 0u64.into());
-	});
-}
-
-#[test]
-fn dec_sufficients_does_not_undeflow() {
-	new_test_ext().execute_with(|| {
-		assert_eq!(System::inc_providers(&0), IncRefStatus::Created);
-		assert_eq!(System::dec_sufficients(&0), DecRefStatus::Exists);
 	});
 }
 
 #[test]
 fn self_sufficient_ref_handover_to_provider_ref_works() {
 	new_test_ext().execute_with(|| {
-		assert_eq!(System::inc_sufficients(&0), IncRefStatus::Created);
+		assert_eq!(System::add_test_sufficient(&0), AccountStatus::Created);
 		System::inc_account_nonce(&0);
 		assert_eq!(System::account_nonce(&0), 1u64.into());
 
 		// a second reference coming and going doesn't change anything.
-		assert_eq!(System::inc_providers(&0), IncRefStatus::Existed);
-		assert_eq!(System::dec_providers(&0).unwrap(), DecRefStatus::Exists);
+		assert_eq!(System::add_test_provider(&0), AccountStatus::Exists);
+		assert_eq!(System::remove_test_provider(&0).unwrap(), AccountStatus::Exists);
 		assert_eq!(System::account_nonce(&0), 1u64.into());
 
 		// a sufficient reference coming and going doesn't change anything.
-		assert_eq!(System::inc_sufficients(&0), IncRefStatus::Existed);
-		assert_eq!(System::dec_sufficients(&0), DecRefStatus::Exists);
+		assert_eq!(System::add_test_sufficient(&0), AccountStatus::Exists);
+		assert_eq!(System::remove_test_sufficient(&0), Ok(AccountStatus::Exists));
 		assert_eq!(System::account_nonce(&0), 1u64.into());
 
 		// decreasing the sufficients with a provider present should not delete the account
-		assert_eq!(System::inc_providers(&0), IncRefStatus::Existed);
-		assert_eq!(System::dec_sufficients(&0), DecRefStatus::Exists);
+		assert_eq!(System::add_test_provider(&0), AccountStatus::Exists);
+		assert_eq!(System::remove_test_sufficient(&0), Ok(AccountStatus::Exists));
 		assert_eq!(System::account_nonce(&0), 1u64.into());
 
 		// decreasing the providers should delete the account
-		assert_eq!(System::dec_providers(&0).unwrap(), DecRefStatus::Reaped);
+		assert_eq!(System::remove_test_provider(&0).unwrap(), AccountStatus::Deleted);
 		assert_eq!(System::account_nonce(&0), 0u64.into());
 	});
 }
@@ -196,35 +182,35 @@ fn self_sufficient_ref_handover_to_provider_ref_works() {
 #[test]
 fn sufficient_cannot_support_consumer() {
 	new_test_ext().execute_with(|| {
-		assert_eq!(System::inc_sufficients(&0), IncRefStatus::Created);
+		assert_eq!(System::add_test_sufficient(&0), AccountStatus::Created);
 		System::inc_account_nonce(&0);
 		assert_eq!(System::account_nonce(&0), 1u64.into());
-		assert_noop!(System::inc_consumers(&0), DispatchError::NoProviders);
+		assert_noop!(System::add_test_consumer(&0), DispatchError::NoProviders);
 
-		assert_eq!(System::inc_providers(&0), IncRefStatus::Existed);
-		assert_ok!(System::inc_consumers(&0));
-		assert_noop!(System::dec_providers(&0), DispatchError::ConsumerRemaining);
+		assert_eq!(System::add_test_provider(&0), AccountStatus::Exists);
+		assert_ok!(System::add_test_consumer(&0));
+		assert_noop!(System::remove_test_provider(&0), DispatchError::ConsumerRemaining);
 	});
 }
 
 #[test]
 fn provider_required_to_support_consumer() {
 	new_test_ext().execute_with(|| {
-		assert_noop!(System::inc_consumers(&0), DispatchError::NoProviders);
+		assert_noop!(System::add_test_consumer(&0), DispatchError::NoProviders);
 
-		assert_eq!(System::inc_providers(&0), IncRefStatus::Created);
+		assert_eq!(System::add_test_provider(&0), AccountStatus::Created);
 		System::inc_account_nonce(&0);
 		assert_eq!(System::account_nonce(&0), 1u64.into());
 
-		assert_eq!(System::inc_providers(&0), IncRefStatus::Existed);
-		assert_eq!(System::dec_providers(&0).unwrap(), DecRefStatus::Exists);
+		assert_eq!(System::add_test_provider(&0), AccountStatus::Exists);
+		assert_eq!(System::remove_test_provider(&0).unwrap(), AccountStatus::Exists);
 		assert_eq!(System::account_nonce(&0), 1u64.into());
 
-		assert_ok!(System::inc_consumers(&0));
-		assert_noop!(System::dec_providers(&0), DispatchError::ConsumerRemaining);
+		assert_ok!(System::add_test_consumer(&0));
+		assert_noop!(System::remove_test_provider(&0), DispatchError::ConsumerRemaining);
 
-		System::dec_consumers(&0);
-		assert_eq!(System::dec_providers(&0).unwrap(), DecRefStatus::Reaped);
+		System::remove_test_consumer(&0).unwrap();
+		assert_eq!(System::remove_test_provider(&0).unwrap(), AccountStatus::Deleted);
 		assert_eq!(System::account_nonce(&0), 0u64.into());
 	});
 }
@@ -783,13 +769,12 @@ fn events_not_emitted_during_genesis() {
 	new_test_ext().execute_with(|| {
 		// Block Number is zero at genesis
 		assert!(System::block_number().is_zero());
-		let mut account_data = AccountInfo::default();
-		System::on_created_account(Default::default(), &mut account_data);
+		System::on_created_account(Default::default());
 		// No events registered at the genesis block
 		assert!(!System::read_events_no_consensus().any(|_| true));
 		// Events will be emitted starting on block 1
 		System::set_block_number(1);
-		System::on_created_account(Default::default(), &mut account_data);
+		System::on_created_account(Default::default());
 		assert!(System::events().len() == 1);
 	});
 }

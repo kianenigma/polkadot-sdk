@@ -750,7 +750,16 @@ pub(crate) fn pot_slot(era: EraIndex) -> u32 {
 
 /// Kind of reward managed by staking pots.
 #[derive(
-	Debug, Clone, Copy, PartialEq, Eq, Encode, Decode, codec::DecodeWithMemTracking, TypeInfo,
+	Debug,
+	Clone,
+	Copy,
+	PartialEq,
+	Eq,
+	Encode,
+	Decode,
+	codec::DecodeWithMemTracking,
+	TypeInfo,
+	MaxEncodedLen,
 )]
 pub enum RewardKind {
 	/// Staker rewards (nominators + validators).

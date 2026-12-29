@@ -166,7 +166,7 @@ pub mod tests {
 		// type AccountId = u64;
 		// type Lookup = sp_runtime::traits::IdentityLookup<u64>;
 		// type BlockHashCount = frame_support::traits::ConstU32<10>;
-		// type MaxConsumers = frame_support::traits::ConstU32<16>;
+		// type MaxEvictable = frame_support::traits::ConstU32<16>;
 		// type AccountData = ();
 		// type OnNewAccount = ();
 		// type OnKilledAccount = ();

@@ -298,7 +298,7 @@ frame_support::construct_runtime!(
 	pub struct Runtime
 	{
 		System: frame_system::{Pallet, Call, Config<T>, Storage, Event<T>},
-		Balances: pallet_balances::{Pallet, Call, Storage, Config<T>, Event<T>},
+		Balances: pallet_balances::{Pallet, Call, Storage, Config<T>, Event<T>, ReferenceReason},
 		TransactionPayment: pallet_transaction_payment::{Pallet, Storage, Event<T>},
 		Custom: custom::{Pallet, Call, ValidateUnsigned, Inherent},
 		Custom2: custom2::{Pallet, Call, ValidateUnsigned, Inherent},
@@ -671,13 +671,13 @@ fn block_import_works() {
 	block_import_works_inner(
 		new_test_ext_v0(1),
 		array_bytes::hex_n_into_unchecked(
-			"4826d3bdf87dbbc883d2ab274cbe272f58ed94a904619b59953e48294d1142d2",
+			"b50bb0ad53a1f59162978adbcf60126261977ee9714566e853d09f927e4d9d5a",
 		),
 	);
 	block_import_works_inner(
 		new_test_ext(1),
 		array_bytes::hex_n_into_unchecked(
-			"d6b465f5a50c9f8d5a6edc0f01d285a6b19030f097d3aaf1649b7be81649f118",
+			"ac5776ee7da169d1db33f841063bda2643a174d38beacd3b0d4d44bc738e139d",
 		),
 	);
 }
