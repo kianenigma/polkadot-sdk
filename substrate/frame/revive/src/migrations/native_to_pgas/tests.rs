@@ -104,6 +104,11 @@ fn insert_account(address: H160, account_type: AccountType<Test>) {
 fn seed_contract(address: H160, code_hash: H256, storage_deposit: u128) {
 	let contract_account = <Test as Config>::AddressMapper::to_account_id(&address);
 	insert_account(address, AccountType::Contract(empty_contract_info(code_hash)));
+	frame_system::Pallet::<Test>::add_reference(
+		&contract_account,
+		crate::ReferenceReason::Contract,
+	)
+	.unwrap();
 
 	let ed = <Test as Config>::Currency::minimum_balance();
 	<Test as Config>::Currency::mint_into(&contract_account, ed).unwrap();
