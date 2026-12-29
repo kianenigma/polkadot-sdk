@@ -130,6 +130,22 @@ fn removing_the_ed_needs_another_provider() {
 }
 
 #[test]
+fn account_without_a_balance_is_not_endowed() {
+	build_and_execute(|| {
+		assert_ok!(transfer(ALICE, BOB, 100));
+		assert!(!System::account_exists(&ALICE));
+		System::reset_events();
+
+		// A pallet can do this when it is told that the account was killed.
+		assert_ok!(Balances::release_all(&TestId::Foo, &ALICE, Precision::BestEffort));
+
+		let is_endowed = |event| matches!(event, RuntimeEvent::Balances(crate::Event::Endowed { .. }));
+		assert!(!System::events().into_iter().any(|record| is_endowed(record.event)));
+		assert!(!System::account_exists(&ALICE));
+	});
+}
+
+#[test]
 #[cfg_attr(debug_assertions, should_panic = "errored in mutate_account")]
 fn lock_does_not_create_an_account() {
 	build_and_execute(|| {

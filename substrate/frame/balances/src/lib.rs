@@ -1184,7 +1184,10 @@ pub mod pallet {
 					],
 				)?;
 
-				let maybe_endowed = if is_new { Some(account.free) } else { None };
+				// There can be a write without any balance, before and after. For example, when a
+				// hook for a killed account releases a hold that does not exist.
+				let maybe_endowed =
+					(is_new && account != AccountData::default()).then_some(account.free);
 
 				// Keep the balance exactly if this pallet references the account. So whenever an
 				// account is deleted, there is no balance in it.
