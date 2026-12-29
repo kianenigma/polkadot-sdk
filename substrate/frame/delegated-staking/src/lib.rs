@@ -223,12 +223,17 @@ pub mod pallet {
 		/// The account has delegated funds, which can be all that it has.
 		#[codec(index = 0)]
 		Delegator,
+		/// The account was derived by this pallet, and holds the delegation of everyone who has
+		/// not claimed it yet. See [`Pallet::generate_proxy_delegator`].
+		#[codec(index = 1)]
+		ProxyDelegator,
 	}
 
 	impl AccountReference for ReferenceReason {
 		fn kind(&self) -> ReferenceKind {
 			match self {
 				Self::Delegator => ReferenceKind::Provider,
+				Self::ProxyDelegator => ReferenceKind::SystemOwned { accept_evictable: false },
 			}
 		}
 	}
@@ -863,8 +868,8 @@ impl<T: Config> frame_system::NameReferences<T> for Pallet<T> {
 	type Hints = ();
 
 	fn name_references(who: &T::AccountId, _: &(), naming: &mut frame_system::Naming<T>) {
-		if Delegators::<T>::contains_key(who) {
-			naming.name(ReferenceReason::Delegator);
+		if let Some(delegation) = Delegation::<T>::get(who) {
+			naming.name(delegation.reference_reason(who));
 		}
 	}
 }

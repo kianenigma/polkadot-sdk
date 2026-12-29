@@ -297,6 +297,7 @@ All pallets in this repository that used the old functions are converted:
 | `pallet-session` | `Keys` | `Blocking` |
 | `pallet-nfts`, `pallet-uniques` | `OwnershipAcceptance` | `Evictable` |
 | `pallet-delegated-staking` | `Delegator` | `Provider` |
+| | `ProxyDelegator` | `SystemOwned` |
 | `pallet-revive` | `Contract` | `Provider` |
 | `pallet-asset-conversion` | `Swap` | `Sufficient` |
 | `pallet-bulletin-transaction-storage` | `Authorization`, `Authorizer` | `Provider` |

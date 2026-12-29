@@ -63,6 +63,16 @@ impl<T: Config> Delegation<T> {
 			)
 	}
 
+	/// Why the account of `delegator` is referenced for this delegation.
+	pub(crate) fn reference_reason(&self, delegator: &T::AccountId) -> ReferenceReason {
+		let proxy = Pallet::<T>::generate_proxy_delegator(Agent::from(self.agent.clone()));
+		if *delegator == proxy.get() {
+			ReferenceReason::ProxyDelegator
+		} else {
+			ReferenceReason::Delegator
+		}
+	}
+
 	/// Save self to storage.
 	///
 	/// If the delegation amount is zero, no delegation is stored: an existing one is removed and a
@@ -74,7 +84,7 @@ impl<T: Config> Delegation<T> {
 			if exists {
 				// Remove provider if no delegation left.
 				let _ =
-					frame_system::Pallet::<T>::remove_reference(key, ReferenceReason::Delegator)
+					frame_system::Pallet::<T>::remove_reference(key, self.reference_reason(key))
 						.defensive();
 				<Delegators<T>>::remove(key);
 			}
@@ -83,7 +93,7 @@ impl<T: Config> Delegation<T> {
 
 		if !exists {
 			// this is a new delegation. Provide for this account.
-			let _ = frame_system::Pallet::<T>::add_reference(key, ReferenceReason::Delegator)
+			let _ = frame_system::Pallet::<T>::add_reference(key, self.reference_reason(key))
 				.defensive();
 		}
 

@@ -762,6 +762,10 @@ mod staking_integration {
 			assert_eq!(Balances::free_balance(agent), 0);
 			// proxy delegator has one provider as well with no free balance.
 			assert_eq!(System::providers(&proxy_delegator), 1);
+			assert!(System::has_reference(
+				&proxy_delegator,
+				crate::ReferenceReason::ProxyDelegator
+			));
 			assert_eq!(Balances::free_balance(proxy_delegator), 0);
 
 			// verify all went well
