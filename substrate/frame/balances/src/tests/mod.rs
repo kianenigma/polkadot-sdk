@@ -90,10 +90,7 @@ pub(crate) type Balance = <Test as Config>::Balance;
 /// A pallet that owns an account.
 #[frame_support::pallet]
 pub mod pots {
-	use frame_support::{
-		pallet_prelude::*,
-		traits::{AccountReference, ReferenceKind},
-	};
+	use frame_support::traits::{AccountReference, ReferenceKind};
 
 	#[pallet::pallet]
 	pub struct Pallet<T>(_);

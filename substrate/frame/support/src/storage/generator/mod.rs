@@ -58,6 +58,7 @@ mod tests {
 
 		/// Every system pallet needs this, even if it is empty.
 		#[pallet::composite_enum]
+		#[allow(unused)]
 		pub enum ReferenceReason {}
 
 		impl crate::traits::AccountReference for ReferenceReason {

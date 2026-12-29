@@ -23,7 +23,7 @@ use crate as pallet_assets;
 use codec::{Decode, Encode};
 use frame_support::{
 	assert_ok, construct_runtime, derive_impl, parameter_types,
-	traits::{AsEnsureOriginWithArg, ConstU32},
+	traits::AsEnsureOriginWithArg,
 };
 use sp_io::storage;
 use sp_runtime::BuildStorage;
