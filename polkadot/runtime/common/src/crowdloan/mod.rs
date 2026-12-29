@@ -286,7 +286,7 @@ pub mod pallet {
 	impl AccountReference for ReferenceReason {
 		fn kind(&self) -> ReferenceKind {
 			match self {
-				Self::Fund => ReferenceKind::SystemOwned { accept_evictable: false },
+				Self::Fund => ReferenceKind::SystemProvider { accept_evictable: false },
 			}
 		}
 	}
@@ -1768,7 +1768,7 @@ mod tests {
 			assert!(!poke(para + 1));
 			assert!(poke(para));
 			assert_eq!(System::providers(&pot), 1);
-			assert!(System::is_system_owned(&pot));
+			assert!(System::has_system_provider(&pot));
 		});
 	}
 

@@ -81,9 +81,11 @@ impl ReferenceReason {
 	/// The unnamed reason that stands for references of the given kind.
 	fn unnamed(kind: ReferenceKind) -> Self {
 		match kind {
-			ReferenceKind::Provider | ReferenceKind::SystemOwned { .. } => Self::UnnamedProvider,
+			ReferenceKind::Provider | ReferenceKind::SystemProvider { .. } => Self::UnnamedProvider,
 			ReferenceKind::Sufficient => Self::UnnamedSufficient,
-			ReferenceKind::Blocking | ReferenceKind::Evictable => Self::UnnamedConsumer,
+			ReferenceKind::BlockingConsumer | ReferenceKind::EvictableConsumer => {
+				Self::UnnamedConsumer
+			},
 		}
 	}
 }
@@ -152,7 +154,7 @@ impl<T: Config> Naming<T> {
 
 	/// The pallet used to place a consumer reference that it does not need anymore.
 	pub fn forget_consumer(&mut self) {
-		self.take_unnamed(ReferenceKind::Blocking);
+		self.take_unnamed(ReferenceKind::BlockingConsumer);
 	}
 }
 
@@ -493,7 +495,7 @@ mod tests {
 			HasKeys::set(true);
 			// Only what is really unknown, and the last provider only if nothing needs it.
 			assert_eq!(System::remove_unnamed(&ALICE, ReferenceKind::Provider, 1), 0);
-			assert_eq!(System::remove_unnamed(&ALICE, ReferenceKind::Blocking, 5), 1);
+			assert_eq!(System::remove_unnamed(&ALICE, ReferenceKind::BlockingConsumer, 5), 1);
 			assert_eq!(names(), [(PROVIDER, 1), (Keys, 1)]);
 		});
 	}

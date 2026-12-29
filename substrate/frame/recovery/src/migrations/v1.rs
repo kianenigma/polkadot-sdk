@@ -259,7 +259,11 @@ impl<T: v0::MigrationConfig> SteppedMigration for MigrateV0ToV1<T> {
 					v0::Proxy::<T>::remove(&rescuer);
 
 					// All ongoing rescuers got a consumer ref... bad old code
-					frame_system::Pallet::<T>::remove_unnamed(&rescuer, ReferenceKind::Blocking, 1);
+					frame_system::Pallet::<T>::remove_unnamed(
+						&rescuer,
+						ReferenceKind::BlockingConsumer,
+						1,
+					);
 
 					let inheritor = rescuer.clone();
 					let inheritance_priority = 0u32;

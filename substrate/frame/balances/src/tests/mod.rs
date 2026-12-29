@@ -108,7 +108,7 @@ pub mod pots {
 
 	impl AccountReference for ReferenceReason {
 		fn kind(&self) -> ReferenceKind {
-			ReferenceKind::SystemOwned { accept_evictable: false }
+			ReferenceKind::SystemProvider { accept_evictable: false }
 		}
 	}
 }

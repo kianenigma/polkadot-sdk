@@ -27,7 +27,7 @@ pub enum ReferenceKind {
 	///
 	/// Example: the balance is at least the existential deposit.
 	Provider,
-	/// Keeps the account alive, but only pays for itself, so [`ReferenceKind::Evictable`]
+	/// Keeps the account alive, but only pays for itself, so [`ReferenceKind::EvictableConsumer`]
 	/// references cannot rely on it.
 	///
 	/// An account can have many of them for the same reason. Example: the balance of a sufficient
@@ -37,17 +37,17 @@ pub enum ReferenceKind {
 	/// the account cannot lose its last provider.
 	///
 	/// Example: a held balance, or registered session keys.
-	Blocking,
+	BlockingConsumer,
 	/// Relies on the account, but anyone can place it there, and it can be removed if need be.
 	///
 	/// An account can have many of them for the same reason, up to a limit. Example: the balance
 	/// of a non-sufficient asset.
-	Evictable,
+	EvictableConsumer,
 	/// The account is created and controlled by a pallet, and only that pallet can let it go.
 	///
 	/// Example: the pot of a crowdloan.
-	SystemOwned {
-		/// Whether [`ReferenceKind::Evictable`] references can be placed on the account.
+	SystemProvider {
+		/// Whether [`ReferenceKind::EvictableConsumer`] references can be placed on the account.
 		accept_evictable: bool,
 	},
 }
@@ -59,24 +59,24 @@ impl ReferenceKind {
 	/// a held balance or assets, and those need something to rely on.
 	pub fn is_provider(&self) -> bool {
 		match self {
-			Self::Provider | Self::SystemOwned { .. } => true,
-			Self::Sufficient | Self::Blocking | Self::Evictable => false,
+			Self::Provider | Self::SystemProvider { .. } => true,
+			Self::Sufficient | Self::BlockingConsumer | Self::EvictableConsumer => false,
 		}
 	}
 
 	/// Whether this relies on the account.
 	pub fn relies_on_account(&self) -> bool {
 		match self {
-			Self::Blocking | Self::Evictable => true,
-			Self::Provider | Self::SystemOwned { .. } | Self::Sufficient => false,
+			Self::BlockingConsumer | Self::EvictableConsumer => true,
+			Self::Provider | Self::SystemProvider { .. } | Self::Sufficient => false,
 		}
 	}
 
 	/// Whether an account can have more than one reference for the same reason.
 	pub fn is_counted(&self) -> bool {
 		match self {
-			Self::Sufficient | Self::Evictable => true,
-			Self::Provider | Self::Blocking | Self::SystemOwned { .. } => false,
+			Self::Sufficient | Self::EvictableConsumer => true,
+			Self::Provider | Self::BlockingConsumer | Self::SystemProvider { .. } => false,
 		}
 	}
 }
@@ -121,6 +121,6 @@ pub trait AccountReference: VariantCount + Encode + Decode + Copy + Eq {
 
 impl AccountReference for () {
 	fn kind(&self) -> ReferenceKind {
-		ReferenceKind::Blocking
+		ReferenceKind::BlockingConsumer
 	}
 }

@@ -698,13 +698,13 @@ pub mod pallet {
 		#[pallet::no_default_bounds]
 		type OnSetCode: SetCode<Self>;
 
-		/// The maximum number of [`Evictable`] references on a single account, such as
+		/// The maximum number of [`EvictableConsumer`] references on a single account, such as
 		/// non-sufficient assets.
 		///
 		/// Anyone can place these on an account, so this limits how much others can store there. It
 		/// never prevents any other kind of reference.
 		///
-		/// [`Evictable`]: frame_support::traits::ReferenceKind::Evictable
+		/// [`EvictableConsumer`]: frame_support::traits::ReferenceKind::EvictableConsumer
 		type MaxEvictable: Get<u32>;
 
 		/// All migrations that should run in the next runtime upgrade.
@@ -1040,7 +1040,7 @@ pub mod pallet {
 	impl AccountReference for ReferenceReason {
 		fn kind(&self) -> ReferenceKind {
 			match self {
-				Self::UnnamedConsumer => ReferenceKind::Blocking,
+				Self::UnnamedConsumer => ReferenceKind::BlockingConsumer,
 				Self::UnnamedProvider => ReferenceKind::Provider,
 				Self::UnnamedSufficient => ReferenceKind::Sufficient,
 			}

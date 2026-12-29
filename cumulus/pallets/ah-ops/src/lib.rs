@@ -515,7 +515,11 @@ pub mod pallet {
 
 			// Remove the unnamed references that rely on the account. What they stand for is not
 			// moved, so they would never be removed from the new account.
-			frame_system::Pallet::<T>::remove_unnamed(from, ReferenceKind::Blocking, u32::MAX);
+			frame_system::Pallet::<T>::remove_unnamed(
+				from,
+				ReferenceKind::BlockingConsumer,
+				u32::MAX,
+			);
 			// We dont handle sufficients and there should be none
 			ensure!(frame_system::Pallet::<T>::sufficients(from) == 0, Error::<T>::InternalError);
 

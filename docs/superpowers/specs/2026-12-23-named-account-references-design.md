@@ -97,7 +97,7 @@ pub enum ReferenceReason {
 impl AccountReference for ReferenceReason {
 	fn kind(&self) -> ReferenceKind {
 		match self {
-			Self::Keys => ReferenceKind::Blocking,
+			Self::Keys => ReferenceKind::BlockingConsumer,
 		}
 	}
 }
@@ -116,32 +116,32 @@ These are all kinds of references, and there are no others:
 | Kind | Keeps the account alive | Relies on the account | How often | Was |
 |---|---|---|---|---|
 | `Provider` | yes | | once per reason | `providers` |
-| `SystemOwned` | yes | | once per reason | `providers` |
+| `SystemProvider` | yes | | once per reason | `providers` |
 | `Sufficient` | yes | | counted | `sufficients` |
-| `Blocking` | | yes | once per reason | `consumers` |
-| `Evictable` | | yes | counted | `consumers` |
+| `BlockingConsumer` | | yes | once per reason | `consumers` |
+| `EvictableConsumer` | | yes | counted | `consumers` |
 
 - **`Provider`**: a reason to exist that others can rely on. The free balance is at least the ED, or the
   account has delegated all that it has.
-- **`SystemOwned`**: the account was created by a pallet, and only that pallet controls it, like the pot
+- **`SystemProvider`**: the account was created by a pallet, and only that pallet controls it, like the pot
   of a crowdloan. It needs no balance, its balance is never dropped as dust, and the pallet decides
-  whether others can place `Evictable` references on it. A multisig, a pure proxy or a contract is not
-  `SystemOwned`, since a user controls it.
+  whether others can place `EvictableConsumer` references on it. A multisig, a pure proxy or a contract is not
+  `SystemProvider`, since a user controls it.
 - **`Sufficient`**: a reason to exist that only pays for itself, like the balance of a sufficient asset.
-- **`Blocking`**: the account or the chain needs the account to exist, like for a hold, a lock or session
+- **`BlockingConsumer`**: the account or the chain needs the account to exist, like for a hold, a lock or session
   keys. There is no limit, since there is at most one for each reason.
-- **`Evictable`**: anyone can place it on the account, like the balance of a non-sufficient asset. The
+- **`EvictableConsumer`**: anyone can place it on the account, like the balance of a non-sufficient asset. The
   number is limited by `MaxEvictable`, which was called `MaxConsumers` and applied to everything.
 
 ### Rules
 
 1. The account is deleted if and only if the last reference is gone, and in **no other circumstance**.
-2. The last provider (`Provider` or `SystemOwned`) cannot be removed while anything relies on the
+2. The last provider (`Provider` or `SystemProvider`) cannot be removed while anything relies on the
    account.
-3. A `Blocking` or `Evictable` reference can only be added to an account that has a provider.
+3. A `BlockingConsumer` or `EvictableConsumer` reference can only be added to an account that has a provider.
 
 Whether "something relies on the account" follows from the list alone: there is at least one reason of
-kind `Blocking` or `Evictable` in it.
+kind `BlockingConsumer` or `EvictableConsumer` in it.
 
 All of this is in `substrate/frame/system/src/references.rs`. `update_references` is the only function
 that creates or deletes an account, and `ensure_transition` is the only one that knows rules 2 and 3.
@@ -154,7 +154,7 @@ counted up and down, so they cannot drift.
 ### If a pallet is removed from the runtime
 
 Accounts store the reason as two bytes, the pallet index and the index of the reason. If the runtime
-does not know them anymore, then the reference stays and counts as `Blocking`. Without this, the whole
+does not know them anymore, then the reference stays and counts as `BlockingConsumer`. Without this, the whole
 account could not be decoded, and would look empty.
 
 ### Dust
@@ -177,7 +177,7 @@ track of.
 
 There are two exceptions, and both follow from the same check in `can_be_below_ed`:
 
-- A `SystemOwned` account has no minimum balance.
+- A `SystemProvider` account has no minimum balance.
 - If the ED is raised above the balance of an account, then the balance still counts until some of it is
   taken. So a change of the ED does not make anything fail for existing accounts.
 
@@ -294,20 +294,20 @@ All pallets in this repository that used the old functions are converted:
 |---|---|---|
 | `frame-system` | `UnnamedConsumer`, `UnnamedProvider`, `UnnamedSufficient` | only for old accounts |
 | `pallet-balances` | `ExistentialDeposit` | `Provider` |
-| | `Encumbered` | `Blocking` |
-| `pallet-assets` | `Asset` | `Evictable` |
+| | `Encumbered` | `BlockingConsumer` |
+| `pallet-assets` | `Asset` | `EvictableConsumer` |
 | | `SufficientAsset` | `Sufficient` |
-| `pallet-session` | `Keys` | `Blocking` |
-| `pallet-nfts`, `pallet-uniques` | `OwnershipAcceptance` | `Evictable` |
+| `pallet-session` | `Keys` | `BlockingConsumer` |
+| `pallet-nfts`, `pallet-uniques` | `OwnershipAcceptance` | `EvictableConsumer` |
 | `pallet-delegated-staking` | `Delegator` | `Provider` |
-| | `ProxyDelegator` | `SystemOwned` |
+| | `ProxyDelegator` | `SystemProvider` |
 | `pallet-revive` | `Contract` | `Provider` |
 | `pallet-asset-conversion` | `Swap` | `Sufficient` |
 | `pallet-bulletin-transaction-storage` | `Authorization`, `Authorizer` | `Provider` |
-| `pallet-broker` | `Pot` | `SystemOwned` |
-| `pallet-staking-async` | `EraPot` | `SystemOwned` |
-| crowdloan | `Fund` | `SystemOwned` |
-| on-demand parachains | `Pot` | `SystemOwned` |
+| `pallet-broker` | `Pot` | `SystemProvider` |
+| `pallet-staking-async` | `EraPot` | `SystemProvider` |
+| crowdloan | `Fund` | `SystemProvider` |
+| on-demand parachains | `Pot` | `SystemProvider` |
 
 `pallet-staking`, `pallet-nomination-pools`, `pallet-recovery` and `pallet-ah-ops` only remove old
 references in their own migrations. One difference in `pallet-ah-ops`: when it moves an account, the
@@ -316,17 +316,17 @@ old account still has an asset, then the ED stays there.
 
 Many other pallets have an account of their own and keep it alive with a balance, for example treasury,
 bounties and the reward accounts of nomination pools. They work as before, and could become
-`SystemOwned` one by one.
+`SystemProvider` one by one.
 
 Asset Hub Westend is configured like a production runtime. Not included: benchmarks, `prdoc`, and the
 migration over all accounts.
 
 ## Open questions
 
-1. **Who may send balance to a `SystemOwned` account?** It can refuse assets, but not balance yet. The
+1. **Who may send balance to a `SystemProvider` account?** It can refuse assets, but not balance yet. The
    pallet itself uses the same functions to pay into its account, so `pallet-balances` cannot tell the
    two apart.
-2. **Is it fine that `can_deposit` allows less than the ED** for a `SystemOwned` account, and for one
+2. **Is it fine that `can_deposit` allows less than the ED** for a `SystemProvider` account, and for one
    whose balance is below a raised ED? This is the only change of the traits that is left.
 3. **Accounts that are not upgraded since 2023.** `pallet-balances` still supports accounts from before
    its own change of reference counting (`ensure_upgraded`). On 2026-12-22, there were 205 of them on

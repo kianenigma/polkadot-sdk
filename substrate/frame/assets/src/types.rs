@@ -116,7 +116,7 @@ pub enum ExistenceReason<Balance, AccountId> {
 	DepositFrom(AccountId, Balance),
 	/// The account in `system` is referenced for `ReferenceReason::Asset`.
 	#[codec(index = 5)]
-	Evictable,
+	EvictableConsumer,
 	/// The asset class is `sufficient` for account existence. The account in `system` is
 	/// referenced for `ReferenceReason::SufficientAsset`.
 	#[codec(index = 6)]

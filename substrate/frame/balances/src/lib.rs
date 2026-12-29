@@ -579,9 +579,9 @@ pub mod pallet {
 		fn kind(&self) -> ReferenceKind {
 			match self {
 				Self::ExistentialDeposit => ReferenceKind::Provider,
-				Self::Encumbered => ReferenceKind::Blocking,
+				Self::Encumbered => ReferenceKind::BlockingConsumer,
 				// Hidden variant of enums with an instance, which is never created.
-				Self::__Ignore(_) => ReferenceKind::Blocking,
+				Self::__Ignore(_) => ReferenceKind::BlockingConsumer,
 			}
 		}
 	}
@@ -1036,7 +1036,7 @@ pub mod pallet {
 		/// - If the existential deposit was raised above the balance of an account, then the
 		///   balance still provides for the account, until some of it is taken.
 		pub(crate) fn can_be_below_ed(who: &T::AccountId) -> bool {
-			Self::balance_is_providing(who) || system::Pallet::<T>::is_system_owned(who)
+			Self::balance_is_providing(who) || system::Pallet::<T>::has_system_provider(who)
 		}
 
 		/// Whether `who` exists because of its free balance.
@@ -1170,7 +1170,7 @@ pub mod pallet {
 
 				let provides = account.free >= Self::ed() ||
 					(!account.free.is_zero() &&
-						(system::Pallet::<T>::is_system_owned(who) ||
+						(system::Pallet::<T>::has_system_provider(who) ||
 							(account.free >= old_free &&
 								Self::balance_is_providing(who))));
 				let encumbered = account.is_encumbered();

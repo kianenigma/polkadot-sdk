@@ -405,9 +405,9 @@ pub mod pallet {
 	{
 		fn kind(&self) -> ReferenceKind {
 			match self {
-				Self::OwnershipAcceptance => ReferenceKind::Evictable,
+				Self::OwnershipAcceptance => ReferenceKind::EvictableConsumer,
 				// Hidden variant of enums with an instance, which is never created.
-				Self::__Ignore(_) => ReferenceKind::Blocking,
+				Self::__Ignore(_) => ReferenceKind::BlockingConsumer,
 			}
 		}
 	}

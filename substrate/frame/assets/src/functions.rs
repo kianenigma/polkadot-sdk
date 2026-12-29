@@ -88,7 +88,7 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 		} else {
 			frame_system::Pallet::<T>::add_reference(who, ReferenceReason::<I>::Asset)
 				.map_err(|_| Error::<T, I>::UnavailableConsumer)?;
-			ExistenceReason::Evictable
+			ExistenceReason::EvictableConsumer
 		};
 		d.accounts = accounts;
 		Ok(reason)
@@ -107,7 +107,7 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 	/// deposit.
 	pub(super) fn has_room_for_assets(who: &T::AccountId, amount: u32) -> bool {
 		let evictable = frame_system::Pallet::<T>::references(who)
-			.count_kind(|kind| matches!(kind, ReferenceKind::Evictable));
+			.count_kind(|kind| matches!(kind, ReferenceKind::EvictableConsumer));
 		evictable.saturating_add(amount) <= T::MaxEvictable::get() &&
 			frame_system::Pallet::<T>::can_add_reference(who, ReferenceReason::<I>::Asset)
 	}
@@ -123,7 +123,7 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 		match reason {
 			ExistenceReason::Consumer => {
 				frame_system::Pallet::<T>::name_reference(who, ReferenceReason::<I>::Asset);
-				ExistenceReason::Evictable
+				ExistenceReason::EvictableConsumer
 			},
 			ExistenceReason::Sufficient => {
 				frame_system::Pallet::<T>::name_reference(
@@ -148,7 +148,7 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 			Consumer | Sufficient => {
 				defensive!("system reference has a name");
 			},
-			Evictable => {
+			EvictableConsumer => {
 				// Not a provider, so this cannot fail.
 				let _ =
 					frame_system::Pallet::<T>::remove_reference(who, ReferenceReason::<I>::Asset)
@@ -419,7 +419,7 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 
 		let mut account = Account::<T, I>::get(&id, &who).ok_or(Error::<T, I>::NoDeposit)?;
 		ensure!(
-			matches!(account.reason, Consumer | Evictable | DepositHeld(..)),
+			matches!(account.reason, Consumer | EvictableConsumer | DepositHeld(..)),
 			Error::<T, I>::NoDeposit
 		);
 		let mut details = Asset::<T, I>::get(&id).ok_or(Error::<T, I>::Unknown)?;

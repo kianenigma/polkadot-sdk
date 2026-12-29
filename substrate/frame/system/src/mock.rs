@@ -133,11 +133,11 @@ impl AccountReference for TestReason {
 		match self {
 			Self::System(reason) => reason.kind(),
 			Self::Balance | Self::Delegation => ReferenceKind::Provider,
-			Self::Keys => ReferenceKind::Blocking,
-			Self::Asset => ReferenceKind::Evictable,
+			Self::Keys => ReferenceKind::BlockingConsumer,
+			Self::Asset => ReferenceKind::EvictableConsumer,
 			Self::SufficientAsset => ReferenceKind::Sufficient,
-			Self::Pot => ReferenceKind::SystemOwned { accept_evictable: false },
-			Self::OpenPot => ReferenceKind::SystemOwned { accept_evictable: true },
+			Self::Pot => ReferenceKind::SystemProvider { accept_evictable: false },
+			Self::OpenPot => ReferenceKind::SystemProvider { accept_evictable: true },
 		}
 	}
 }

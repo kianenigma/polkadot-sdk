@@ -655,7 +655,7 @@ pub mod pallet {
 	impl AccountReference for ReferenceReason {
 		fn kind(&self) -> ReferenceKind {
 			match self {
-				Self::Keys => ReferenceKind::Blocking,
+				Self::Keys => ReferenceKind::BlockingConsumer,
 			}
 		}
 	}
@@ -698,9 +698,9 @@ pub mod pallet {
 
 	/// Accounts that are not referenced for their keys, and have no key deposit.
 	///
-	/// Either the keys were set via `SessionInterface` (external path), or the account did not exist
-	/// at genesis. `do_purge_keys` only removes the reference of accounts that were registered
-	/// through the local session pallet.
+	/// Either the keys were set via `SessionInterface` (external path), or the account did not
+	/// exist at genesis. `do_purge_keys` only removes the reference of accounts that were
+	/// registered through the local session pallet.
 	#[pallet::storage]
 	pub type ExternallySetKeys<T: Config> =
 		StorageMap<_, Twox64Concat, T::AccountId, (), OptionQuery>;

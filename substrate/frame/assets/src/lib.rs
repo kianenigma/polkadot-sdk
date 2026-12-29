@@ -814,10 +814,10 @@ pub mod pallet {
 	{
 		fn kind(&self) -> ReferenceKind {
 			match self {
-				Self::Asset => ReferenceKind::Evictable,
+				Self::Asset => ReferenceKind::EvictableConsumer,
 				Self::SufficientAsset => ReferenceKind::Sufficient,
 				// Hidden variant of enums with an instance, which is never created.
-				Self::__Ignore(_) => ReferenceKind::Blocking,
+				Self::__Ignore(_) => ReferenceKind::BlockingConsumer,
 			}
 		}
 	}
@@ -2216,14 +2216,14 @@ impl<T: Config<I>, I: 'static> frame_system::NameReferences<T> for Pallet<T, I> 
 				let Some(account) = maybe_account.as_mut() else { return };
 				match account.reason {
 					ExistenceReason::Consumer => {
-						account.reason = ExistenceReason::Evictable;
+						account.reason = ExistenceReason::EvictableConsumer;
 						naming.name(ReferenceReason::<I>::Asset);
 					},
 					ExistenceReason::Sufficient => {
 						account.reason = ExistenceReason::SelfSufficient;
 						naming.name(ReferenceReason::<I>::SufficientAsset);
 					},
-					ExistenceReason::Evictable |
+					ExistenceReason::EvictableConsumer |
 					ExistenceReason::SelfSufficient |
 					ExistenceReason::DepositHeld(..) |
 					ExistenceReason::DepositRefunded |

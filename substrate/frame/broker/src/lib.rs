@@ -543,7 +543,7 @@ pub mod pallet {
 	impl AccountReference for ReferenceReason {
 		fn kind(&self) -> ReferenceKind {
 			match self {
-				Self::Pot => ReferenceKind::SystemOwned { accept_evictable: false },
+				Self::Pot => ReferenceKind::SystemProvider { accept_evictable: false },
 			}
 		}
 	}

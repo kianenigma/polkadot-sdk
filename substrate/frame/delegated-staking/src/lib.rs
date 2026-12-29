@@ -233,7 +233,7 @@ pub mod pallet {
 		fn kind(&self) -> ReferenceKind {
 			match self {
 				Self::Delegator => ReferenceKind::Provider,
-				Self::ProxyDelegator => ReferenceKind::SystemOwned { accept_evictable: false },
+				Self::ProxyDelegator => ReferenceKind::SystemProvider { accept_evictable: false },
 			}
 		}
 	}

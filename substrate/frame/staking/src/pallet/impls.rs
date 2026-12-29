@@ -1169,7 +1169,7 @@ impl<T: Config> Pallet<T> {
 		T::OldCurrency::remove_lock(STAKING_ID, &stash);
 
 		// Get rid of the extra consumer we used to have with OldCurrency.
-		frame_system::Pallet::<T>::remove_unnamed(&stash, ReferenceKind::Blocking, 1);
+		frame_system::Pallet::<T>::remove_unnamed(&stash, ReferenceKind::BlockingConsumer, 1);
 
 		let Ok(ledger) = Self::ledger(Stash(stash.clone())) else {
 			// User is no longer bonded. Removing the lock is enough.
@@ -1218,7 +1218,11 @@ impl<T: Config> Pallet<T> {
 		ensure!(consumer_count <= 2, Error::<T>::BadState);
 
 		// get rid of the consumers
-		frame_system::Pallet::<T>::remove_unnamed(&stash, ReferenceKind::Blocking, consumer_count);
+		frame_system::Pallet::<T>::remove_unnamed(
+			&stash,
+			ReferenceKind::BlockingConsumer,
+			consumer_count,
+		);
 
 		// get the current count of providers
 		let actual_providers = frame_system::Pallet::<T>::providers(stash);

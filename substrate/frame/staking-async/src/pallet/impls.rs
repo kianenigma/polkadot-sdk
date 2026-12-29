@@ -1202,7 +1202,7 @@ impl<T: Config> Pallet<T> {
 		};
 
 		// Get rid of the extra consumer we used to have with OldCurrency.
-		frame_system::Pallet::<T>::remove_unnamed(&stash, ReferenceKind::Blocking, 1);
+		frame_system::Pallet::<T>::remove_unnamed(&stash, ReferenceKind::BlockingConsumer, 1);
 
 		Self::deposit_event(Event::<T>::CurrencyMigrated { stash: stash.clone(), force_withdraw });
 		Ok(())
@@ -1211,7 +1211,7 @@ impl<T: Config> Pallet<T> {
 	fn do_migrate_virtual_staker(stash: &T::AccountId) -> DispatchResult {
 		// Funds for virtual stakers not managed/held by this pallet. We only need to clear
 		// the extra consumer we used to have with OldCurrency.
-		frame_system::Pallet::<T>::remove_unnamed(&stash, ReferenceKind::Blocking, 1);
+		frame_system::Pallet::<T>::remove_unnamed(&stash, ReferenceKind::BlockingConsumer, 1);
 
 		// The delegation system that manages the virtual staker needed to increment provider
 		// previously because of the consumer needed by this pallet. In reality, this stash

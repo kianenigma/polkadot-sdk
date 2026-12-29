@@ -63,7 +63,8 @@ impl ReferenceId {
 
 	/// An unknown reason must not let the account be deleted.
 	fn kind<Reason: AccountReference>(&self) -> ReferenceKind {
-		self.reason::<Reason>().map_or(ReferenceKind::Blocking, |reason| reason.kind())
+		self.reason::<Reason>()
+			.map_or(ReferenceKind::BlockingConsumer, |reason| reason.kind())
 	}
 }
 
@@ -462,14 +463,15 @@ impl<T: Config> Pallet<T> {
 			references.set_count(reason, 1);
 			return Ok(());
 		}
-		if matches!(kind, ReferenceKind::Evictable) {
+		if matches!(kind, ReferenceKind::EvictableConsumer) {
 			let refuses = references.iter().any(|(reason, _)| {
-				matches!(reason.kind(), ReferenceKind::SystemOwned { accept_evictable: false })
+				matches!(reason.kind(), ReferenceKind::SystemProvider { accept_evictable: false })
 			});
 			if refuses {
 				return Err(DispatchError::Other("the account refuses evictable references"));
 			}
-			let total = references.count_kind(|kind| matches!(kind, ReferenceKind::Evictable));
+			let total =
+				references.count_kind(|kind| matches!(kind, ReferenceKind::EvictableConsumer));
 			if total >= T::MaxEvictable::get() {
 				return Err(DispatchError::TooManyConsumers);
 			}
@@ -552,11 +554,11 @@ impl<T: Config> Pallet<T> {
 		Self::references(who).count(reason.into()) > 0
 	}
 
-	/// Whether the account `who` belongs to a pallet. See [`ReferenceKind::SystemOwned`].
-	pub fn is_system_owned(who: &T::AccountId) -> bool {
+	/// Whether the account `who` belongs to a pallet. See [`ReferenceKind::SystemProvider`].
+	pub fn has_system_provider(who: &T::AccountId) -> bool {
 		Self::references(who)
 			.iter()
-			.any(|(reason, _)| matches!(reason.kind(), ReferenceKind::SystemOwned { .. }))
+			.any(|(reason, _)| matches!(reason.kind(), ReferenceKind::SystemProvider { .. }))
 	}
 
 	/// Whether the account `who` has to keep the provider `reason`, since something relies on the
@@ -860,7 +862,7 @@ mod tests {
 	fn system_owned_account_decides_about_evictable_references() {
 		new_test_ext().execute_with(|| {
 			assert_ok!(System::add_reference(&ALICE, OpenPot));
-			assert!(System::is_system_owned(&ALICE));
+			assert!(System::has_system_provider(&ALICE));
 			assert_ok!(System::add_reference(&ALICE, Asset));
 			assert_ok!(System::remove_reference(&ALICE, Asset));
 

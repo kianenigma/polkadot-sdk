@@ -2463,7 +2463,7 @@ pub mod pallet {
 				if frame_system::Pallet::<T>::consumers(&pool_account) == 1 {
 					frame_system::Pallet::<T>::remove_unnamed(
 						&pool_account,
-						ReferenceKind::Blocking,
+						ReferenceKind::BlockingConsumer,
 						1,
 					);
 				}
