@@ -295,7 +295,6 @@ All pallets in this repository that used the old functions are converted:
 | `pallet-assets` | `Asset` | `Evictable` |
 | | `SufficientAsset` | `Sufficient` |
 | `pallet-session` | `Keys` | `Blocking` |
-| | `GenesisAccount` | `Provider` |
 | `pallet-nfts`, `pallet-uniques` | `OwnershipAcceptance` | `Evictable` |
 | `pallet-delegated-staking` | `Delegator` | `Provider` |
 | `pallet-revive` | `Contract` | `Provider` |

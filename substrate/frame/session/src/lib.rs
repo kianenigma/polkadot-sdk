@@ -602,17 +602,9 @@ pub mod pallet {
 				if frame_system::Pallet::<T>::add_reference(&account, ReferenceReason::Keys)
 					.is_err()
 				{
-					// The account does not exist, and we assume that the user wants it to, since
-					// this is the only way a non-endowed account can contain a session key. It then
-					// exists forever. This only happens once (at genesis) so it's really not a big
-					// deal.
-					frame_system::Pallet::<T>::add_reference(
-						&account,
-						ReferenceReason::GenesisAccount,
-					)
-					.expect("a provider can always be added; qed");
-					frame_system::Pallet::<T>::add_reference(&account, ReferenceReason::Keys)
-						.expect("the account exists; qed");
+					// The account does not exist. Its keys are treated as if they were set from
+					// outside of this chain, where this is possible as well.
+					ExternallySetKeys::<T>::insert(&account, ());
 				}
 			}
 
@@ -658,16 +650,12 @@ pub mod pallet {
 		/// The account has registered session keys.
 		#[codec(index = 0)]
 		Keys,
-		/// The account had session keys at genesis, but no balance.
-		#[codec(index = 1)]
-		GenesisAccount,
 	}
 
 	impl AccountReference for ReferenceReason {
 		fn kind(&self) -> ReferenceKind {
 			match self {
 				Self::Keys => ReferenceKind::Blocking,
-				Self::GenesisAccount => ReferenceKind::Provider,
 			}
 		}
 	}
@@ -708,10 +696,11 @@ pub mod pallet {
 	pub type KeyOwner<T: Config> =
 		StorageMap<_, Twox64Concat, (KeyTypeId, Vec<u8>), T::ValidatorId, OptionQuery>;
 
-	/// Accounts whose keys were set via `SessionInterface` (external path) without
-	/// incrementing the consumer reference or placing a key deposit. `do_purge_keys`
-	/// only decrements consumers for accounts that were registered through the local
-	/// session pallet.
+	/// Accounts that are not referenced for their keys, and have no key deposit.
+	///
+	/// Either the keys were set via `SessionInterface` (external path), or the account did not exist
+	/// at genesis. `do_purge_keys` only removes the reference of accounts that were registered
+	/// through the local session pallet.
 	#[pallet::storage]
 	pub type ExternallySetKeys<T: Config> =
 		StorageMap<_, Twox64Concat, T::AccountId, (), OptionQuery>;
