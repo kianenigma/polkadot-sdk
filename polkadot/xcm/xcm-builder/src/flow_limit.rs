@@ -32,6 +32,14 @@ use xcm_executor::{traits::TransactAsset, AssetsInHolding};
 
 const LOG_TARGET: &str = "xcm::flow-limit";
 
+// Set by `FlowLimitedTransactor` when it refuses an asset, read by `ParkOnFlowLimit`.
+//
+// The processor cannot tell from the outcome why a message failed: the executor turns the refusal
+// into an ordinary `Incomplete` outcome, and `ProcessXcmMessage` reports any `Incomplete` as
+// `Ok(false)`. Storage would not do either, since the executor rolls back the failed instruction,
+// a flag in storage included. An `environmental!` value is plain memory, scoped to one call of
+// `ParkOnFlowLimit::process_message`, so it survives the rollback and cannot leak into the next
+// message.
 environmental::environmental!(limit_reached: bool);
 
 /// The lane of [`FlowLimitedTransactor`]: `asset` released from the account of `holder`, in units
