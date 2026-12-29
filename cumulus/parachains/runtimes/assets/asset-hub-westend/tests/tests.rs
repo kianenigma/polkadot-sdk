@@ -612,6 +612,8 @@ fn test_asset_xcm_take_first_trader_not_possible_for_non_sufficient_assets() {
 		.with_tracing()
 		.with_collators(vec![AccountId::from(ALICE)])
 		.with_session_keys(collator_session_keys().session_keys())
+		// The account has to exist for an asset that is not sufficient.
+		.with_balances(vec![(AccountId::from(ALICE), ExistentialDeposit::get())])
 		.build()
 		.execute_with(|| {
 			// Create a non-sufficient asset with specific existential deposit

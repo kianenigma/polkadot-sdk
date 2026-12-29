@@ -489,6 +489,8 @@ fn test_asset_xcm_trader_not_possible_for_non_sufficient_assets() {
 			AccountId::from(ALICE),
 			SessionKeys { aura: AuraId::from(sp_core::sr25519::Public::from_raw(ALICE)) },
 		)])
+		// The account has to exist for an asset that is not sufficient.
+		.with_balances(vec![(AccountId::from(ALICE), ExistentialDeposit::get())])
 		.build()
 		.execute_with(|| {
 			// Create a non-sufficient asset with specific existential deposit
