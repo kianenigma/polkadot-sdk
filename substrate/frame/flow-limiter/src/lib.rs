@@ -102,6 +102,8 @@ mod tests;
 
 pub use pallet::*;
 
+const LOG_TARGET: &str = "runtime::flow-limiter";
+
 /// The block number type of [`Config::BlockNumberProvider`].
 pub type BlockNumberOf<T> =
 	<<T as Config>::BlockNumberProvider as BlockNumberProvider>::BlockNumber;
@@ -284,7 +286,12 @@ pub mod pallet {
 	impl<T: Config> Pallet<T> {
 		/// Note that `amount` is about to flow through `lane`, see [`FlowLimit::note`].
 		pub fn do_note(lane: T::RuntimeFlowLane, amount: T::Balance) -> DispatchResult {
-			let Some(mut state) = Lanes::<T>::get(&lane) else { return Ok(()) };
+			let Some(mut state) = Lanes::<T>::get(&lane) else {
+				// Whoever calls this expects the lane to be limited, so a missing limit is most
+				// likely a configuration mistake.
+				log::warn!(target: LOG_TARGET, "No limit set for lane {lane:?}, {amount:?} not limited");
+				return Ok(());
+			};
 
 			state
 				.try_note(T::BlockNumberProvider::current_block_number(), amount)
