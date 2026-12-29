@@ -15,237 +15,204 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Tests of the math of [`Bucket`] and [`LaneState`].
+//! Tests of the pallet, through a pallet that limits its transfers with it.
 
-use crate::{Bucket, LaneLimit, LaneState, Limit, Mode, Refused};
-use frame_support::{traits::ConstU32, BoundedVec};
-use sp_runtime::Perbill;
+use crate::{mock::*, Error, Event, LaneLimit, Limit, Mode};
+use frame_support::{assert_noop, assert_ok, BoundedVec};
+use pallet_transfers::{FlowLane, Transferred};
+use sp_runtime::{DispatchError, Perbill};
 
-type State = Bucket<u128, u32>;
+const DOT: AssetId = 0;
+const USD: AssetId = 1;
 
-fn lane(cap: u128, window: u32) -> State {
-	State::new(Limit { cap, window }, 0)
+fn lane(asset: AssetId) -> Box<RuntimeFlowLane> {
+	Box::new(FlowLane::Transfer(asset).into())
 }
 
-#[test]
-fn fills_up_to_cap_and_no_further() {
-	// Given
-	let mut state = lane(100, 10);
-
-	// When
-	assert_eq!(state.try_note(0, 60), Ok(()));
-	assert_eq!(state.try_note(0, 40), Ok(()));
-
-	// Then
-	assert_eq!(state.used(0), 100);
-	let full = state;
-	assert_eq!(state.try_note(0, 1), Err(()));
-	assert_eq!(state, full, "a failed note changes nothing");
-	assert_eq!(state.try_note(0, 0), Ok(()));
-}
-
-#[test]
-fn capacity_comes_back_linearly() {
-	// Given
-	let mut state = lane(100, 10);
-	assert_eq!(state.try_note(0, 100), Ok(()));
-
-	// Then
-	assert_eq!(state.used(1), 90);
-	assert_eq!(state.used(5), 50);
-	assert_eq!(state.used(10), 0);
-	assert_eq!(state.used(1_000), 0);
-
-	// When
-	assert_eq!(state.try_note(5, 51), Err(()));
-	assert_eq!(state.try_note(5, 50), Ok(()));
-
-	// Then
-	assert_eq!(state.used(5), 100);
-	assert_eq!(state.used(10), 50);
-	assert_eq!(state.used(15), 0);
-}
-
-#[test]
-fn comes_back_rounded_down() {
-	// Given
-	let mut state = lane(10, 3);
-	assert_eq!(state.try_note(0, 10), Ok(()));
-
-	// Then: 3.33 and 6.67 came back.
-	assert_eq!(state.used(1), 7);
-	assert_eq!(state.used(2), 4);
-	assert_eq!(state.used(3), 0);
-}
-
-#[test]
-fn rounding_does_not_add_up_when_used_every_block() {
-	// Given: less than one unit comes back per block.
-	let mut state = lane(10, 1_000);
-	assert_eq!(state.try_note(0, 10), Ok(()));
-
-	// When: the lane is touched in every block.
-	for now in 1..=500 {
-		assert_eq!(state.try_note(now, 0), Ok(()));
-	}
-
-	// Then: exactly half is back, and the rest follows.
-	assert_eq!(state.used(500), 5);
-	assert_eq!(state.used(1_000), 0);
-}
-
-#[test]
-fn matches_the_exact_formula_while_in_use() {
-	// Given
-	let (cap, window) = (1_000_003u128, 977u32);
-	let mut state = lane(cap, window);
-	let mut noted = 0u128;
-
-	// When: more than comes back is noted in every block, so the lane never empties.
-	for now in 0..500u32 {
-		let amount = cap / window as u128 + 1;
-		if state.try_note(now, amount).is_ok() {
-			noted += amount;
-		}
-
-		// Then
-		assert_eq!(state.used(now), noted - cap * now as u128 / window as u128);
-		assert!(state.used(now) <= cap);
-	}
-}
-
-#[test]
-fn never_passes_more_than_the_bound() {
-	for (cap, window) in [(1u128, 1u32), (7, 3), (10, 1_000), (1_000_000_007, 14_400), (5, 5)] {
-		// A deterministic sequence of pseudo random numbers.
-		let mut seed = 0x2545_f491_4f6c_dd1du64;
-		let mut random = |below: u128| {
-			seed ^= seed << 13;
-			seed ^= seed >> 7;
-			seed ^= seed << 17;
-			seed as u128 % below
-		};
-
-		let mut state = lane(cap, window);
-		let mut passed = Vec::new();
-		let mut now = 0u32;
-		for _ in 0..5_000 {
-			now += random(3) as u32;
-			let amount = random(cap + 2);
-			if state.try_note(now, amount).is_ok() {
-				passed.push((now, amount));
-			}
-			assert!(state.used(now) <= cap);
-		}
-
-		// Whatever the period, what passed in it is at most `cap * (1 + t / window)`.
-		for (i, (from, _)) in passed.iter().enumerate().step_by(97) {
-			let mut total = 0u128;
-			for (at, amount) in &passed[i..] {
-				total += amount;
-				let t = (at - from) as u128;
-				assert!(
-					total * window as u128 <= cap * (window as u128 + t),
-					"cap {cap}, window {window}: {total} passed in {t} blocks",
-				);
-			}
-		}
-	}
-}
-
-#[test]
-fn big_numbers_do_not_overflow() {
-	// Given
-	let mut state = lane(u128::MAX, 1);
-
-	// When
-	assert_eq!(state.try_note(0, u128::MAX), Ok(()));
-
-	// Then
-	assert_eq!(state.try_note(0, 1), Err(()));
-	assert_eq!(state.used(u32::MAX), 0);
-	assert_eq!(state.try_note(u32::MAX, u128::MAX), Ok(()));
-
-	// Given: `noted` cannot hold the second note, so the lane starts counting from block 1.
-	let mut state = lane(u128::MAX, 2);
-	assert_eq!(state.try_note(0, u128::MAX), Ok(()));
-
-	// When
-	assert_eq!(state.try_note(1, u128::MAX / 2), Ok(()));
-
-	// Then
-	assert_eq!(state.used(1), u128::MAX);
-	assert_eq!(state.used(3), 0);
-}
-
-type Lane = LaneState<u128, u32, ConstU32<3>>;
-
-fn limit(windows: &[(u128, u32)], mode: Mode) -> LaneLimit<u128, u32, ConstU32<3>> {
+fn limit(
+	windows: &[(Balance, u64)],
+	mode: Mode,
+) -> LaneLimit<Balance, u64, frame_support::traits::ConstU32<3>> {
 	let windows = windows.iter().map(|&(cap, window)| Limit { cap, window }).collect::<Vec<_>>();
 	LaneLimit { windows: BoundedVec::truncate_from(windows), mode }
 }
 
-#[test]
-fn a_new_limit_keeps_what_is_in_use() {
-	// Given
-	let mut lane = Lane::new(limit(&[(100, 10)], Mode::Leaky), 0);
-	assert_eq!(lane.try_note(0, 100), Ok(false));
-
-	// When: half is back, and the cap is lowered below what is in use.
-	lane.set_limit(5, limit(&[(20, 10)], Mode::Leaky));
-
-	// Then: nothing passes until what is in use is below the new cap.
-	assert_eq!(lane.buckets[0].used(5), 50);
-	assert_eq!(lane.try_note(5, 1), Err(Refused::LimitReached));
-	assert_eq!(lane.buckets[0].used(20), 20);
-	assert_eq!(lane.try_note(20, 1), Err(Refused::LimitReached));
-	assert_eq!(lane.try_note(21, 1), Ok(false));
+fn transfer(asset: AssetId, amount: Balance) -> sp_runtime::DispatchResult {
+	Transfers::transfer(RuntimeOrigin::signed(1), asset, amount)
 }
 
 #[test]
-fn a_note_must_fit_in_every_window() {
-	// Given: 10 per 10 blocks and 15 per 100 blocks.
-	let mut lane = Lane::new(limit(&[(10, 10), (15, 100)], Mode::Leaky), 0);
+fn a_lane_without_a_limit_is_not_limited() {
+	new_test_ext().execute_with(|| {
+		// When
+		assert_ok!(transfer(DOT, 1_000_000));
 
-	// When
-	assert_eq!(lane.try_note(0, 10), Ok(false));
-
-	// Then: after 10 blocks the short window is empty, while the long one gave back 1 of 10.
-	assert_eq!(lane.try_note(10, 7), Err(Refused::LimitReached));
-	assert_eq!(lane.try_note(10, 6), Ok(false));
-	assert_eq!(lane.buckets[0].used(10), 6);
-	assert_eq!(lane.buckets[1].used(10), 15);
+		// Then: nothing is tracked.
+		assert_eq!(Transferred::<Test>::get(DOT), 1_000_000);
+		assert_eq!(crate::Lanes::<Test>::iter().count(), 0);
+	});
 }
 
 #[test]
-fn a_breaker_trips_on_what_it_lets_through_and_stays_tripped() {
-	// Given: trips at half of the cap.
-	let mut lane =
-		Lane::new(limit(&[(100, 10)], Mode::Breaker { trip_at: Perbill::from_percent(50) }), 0);
+fn a_leaky_lane_refuses_what_does_not_fit_and_recovers() {
+	new_test_ext().execute_with(|| {
+		// Given: 100 DOT per 10 blocks.
+		assert_ok!(FlowLimiter::set_limit(
+			RuntimeOrigin::root(),
+			lane(DOT),
+			Some(limit(&[(100, 10)], Mode::Leaky))
+		));
 
-	// When: a note that does not fit is refused, and does not trip it.
-	assert_eq!(lane.try_note(0, 101), Err(Refused::LimitReached));
-	assert!(!lane.tripped);
+		// When
+		assert_ok!(transfer(DOT, 100));
 
-	// Then: one that fills half of the cap trips it, and it stays tripped after recovering.
-	assert_eq!(lane.try_note(0, 49), Ok(false));
-	assert_eq!(lane.try_note(0, 1), Ok(true));
-	assert_eq!(lane.try_note(1_000, 1), Err(Refused::Tripped));
+		// Then: the transfer that does not fit fails and moves nothing.
+		assert_noop!(transfer(DOT, 1), Error::<Test>::LimitReached);
+		assert_eq!(Transferred::<Test>::get(DOT), 100);
 
-	// When
-	lane.reset(1_000);
+		// Then: other lanes are not affected.
+		assert_ok!(transfer(USD, 1_000));
 
-	// Then
-	assert!(!lane.tripped);
-	assert_eq!(lane.try_note(1_000, 49), Ok(false));
+		// When: half the window passed.
+		roll_to(6);
+
+		// Then
+		assert_noop!(transfer(DOT, 51), Error::<Test>::LimitReached);
+		assert_ok!(transfer(DOT, 50));
+	});
+}
+
+/// A pallet such as the PSM limits minting to 10k a day, 50k a week and 250k a month, with one
+/// lane and one `note`. Here a day is 10 blocks and the amounts are in thousands.
+///
+/// Each window recovers continuously, so "50 a week" is at most 50 at once, and 50 more every
+/// week as it comes back. Minting the daily maximum every day uses more than the week gives back,
+/// so after a few days the week, not the day, is what limits.
+#[test]
+fn daily_weekly_and_monthly_limits_in_one_lane() {
+	new_test_ext().execute_with(|| {
+		// Given
+		let windows = [(10, 10), (50, 70), (250, 300)];
+		assert_ok!(FlowLimiter::set_limit(
+			RuntimeOrigin::root(),
+			lane(USD),
+			Some(limit(&windows, Mode::Leaky))
+		));
+
+		// When: the daily maximum is used up.
+		assert_ok!(transfer(USD, 10));
+
+		// Then: the day refuses more, however much the week and month allow.
+		assert_noop!(transfer(USD, 1), Error::<Test>::LimitReached);
+
+		// When: the daily maximum is used up on each of the next 14 days.
+		for day in 1..15 {
+			roll_to(1 + 10 * day);
+			assert_ok!(transfer(USD, 10));
+		}
+
+		// Then: on day 15 the day is empty, but the week has only 7 left.
+		roll_to(1 + 10 * 15);
+		assert_eq!(Transferred::<Test>::get(USD), 150);
+		assert_noop!(transfer(USD, 10), Error::<Test>::LimitReached);
+		assert_ok!(transfer(USD, 7));
+	});
 }
 
 #[test]
-fn a_block_number_that_goes_back_gives_nothing_back() {
-	// Given
-	let mut state = lane(100, 10);
-	assert_eq!(state.try_note(50, 100), Ok(()));
+fn a_breaker_lane_trips_and_only_the_reset_origin_resets_it() {
+	new_test_ext().execute_with(|| {
+		// Given: trips once 80 of the 100 per 10 blocks are used.
+		let breaker = Mode::Breaker { trip_at: Perbill::from_percent(80) };
+		assert_ok!(FlowLimiter::set_limit(
+			RuntimeOrigin::root(),
+			lane(DOT),
+			Some(limit(&[(100, 10)], breaker))
+		));
 
-	// Then
-	assert_eq!(state.used(40), 100);
+		// When
+		assert_ok!(transfer(DOT, 50));
+		assert_ok!(transfer(DOT, 30));
+
+		// Then
+		System::assert_last_event(Event::Tripped { lane: *lane(DOT) }.into());
+		assert_noop!(transfer(DOT, 1), Error::<Test>::Tripped);
+
+		// Then: it stays tripped after the window has recovered.
+		roll_to(1_000);
+		assert_noop!(transfer(DOT, 1), Error::<Test>::Tripped);
+
+		// Then: only the reset origin can reset it.
+		assert_noop!(
+			FlowLimiter::reset(RuntimeOrigin::root(), lane(DOT)),
+			DispatchError::BadOrigin
+		);
+		assert_ok!(FlowLimiter::reset(RuntimeOrigin::signed(RESETTER), lane(DOT)));
+		System::assert_last_event(Event::Reset { lane: *lane(DOT) }.into());
+		assert_ok!(transfer(DOT, 79));
+	});
+}
+
+#[test]
+fn a_refused_transfer_does_not_trip_a_breaker() {
+	new_test_ext().execute_with(|| {
+		// Given
+		let breaker = Mode::Breaker { trip_at: Perbill::from_percent(80) };
+		assert_ok!(FlowLimiter::set_limit(
+			RuntimeOrigin::root(),
+			lane(DOT),
+			Some(limit(&[(100, 10)], breaker))
+		));
+
+		// When: too much at once.
+		assert_noop!(transfer(DOT, 101), Error::<Test>::LimitReached);
+
+		// Then: nothing went through, so it did not trip.
+		assert_ok!(transfer(DOT, 79));
+	});
+}
+
+#[test]
+fn set_limit_checks_its_input() {
+	new_test_ext().execute_with(|| {
+		assert_noop!(
+			FlowLimiter::set_limit(RuntimeOrigin::signed(RESETTER), lane(DOT), None),
+			DispatchError::BadOrigin
+		);
+		assert_noop!(
+			FlowLimiter::set_limit(RuntimeOrigin::root(), lane(DOT), Some(limit(&[], Mode::Leaky))),
+			Error::<Test>::NoWindows
+		);
+		assert_noop!(
+			FlowLimiter::set_limit(
+				RuntimeOrigin::root(),
+				lane(DOT),
+				Some(limit(&[(1, 0)], Mode::Leaky))
+			),
+			Error::<Test>::ZeroWindow
+		);
+		assert_noop!(
+			FlowLimiter::reset(RuntimeOrigin::signed(RESETTER), lane(DOT)),
+			Error::<Test>::NoLimit
+		);
+	});
+}
+
+#[test]
+fn removing_a_limit_stops_limiting() {
+	new_test_ext().execute_with(|| {
+		// Given: a closed lane.
+		assert_ok!(FlowLimiter::set_limit(
+			RuntimeOrigin::root(),
+			lane(DOT),
+			Some(limit(&[(0, 10)], Mode::Leaky))
+		));
+		assert_noop!(transfer(DOT, 1), Error::<Test>::LimitReached);
+
+		// When
+		assert_ok!(FlowLimiter::set_limit(RuntimeOrigin::root(), lane(DOT), None));
+
+		// Then
+		assert_ok!(transfer(DOT, 1_000));
+	});
 }

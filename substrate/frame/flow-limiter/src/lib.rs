@@ -106,6 +106,8 @@ use frame_support::{pallet_prelude::*, traits::FlowLimit};
 use sp_runtime::traits::{AtLeast32BitUnsigned, BlockNumberProvider};
 
 #[cfg(test)]
+mod mock;
+#[cfg(test)]
 mod tests;
 mod types;
 
