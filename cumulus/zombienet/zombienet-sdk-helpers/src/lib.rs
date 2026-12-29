@@ -99,16 +99,17 @@ async fn is_session_change(
 	}))
 }
 
-// Helper function for asserting the throughput of parachains, after the first session change.
-//
-// The throughput is measured as total number of backed candidates in a window of `stop_after` relay
-// chain blocks. The counting window starts from the relay chain block after the first one that
-// contains a backed candidate for a tracked para. Relay chain blocks with session changes are
-// generally ignored, but it is ensured that no blocks are build on top of these relay blocks.
-//
-// For tests where PVF preparation timing affects throughput (e.g. elastic scaling, runtime
-// upgrades), call [`wait_for_pvf_prepare`] before this helper to ensure all validators have
-// finished preparing the relevant PVFs.
+/// Helper function for asserting the throughput of parachains, after the first session change.
+///
+/// The throughput is measured as total number of backed candidates in a window of `stop_after`
+/// relay chain blocks. The counting window starts with the first relay chain block by which every
+/// tracked para has had a backed candidate, and that block is counted. Relay chain blocks with
+/// session changes are generally ignored, but it is ensured that no blocks are built on top of
+/// these relay blocks.
+///
+/// For tests where PVF preparation timing affects throughput (e.g. elastic scaling, runtime
+/// upgrades), call [`wait_for_pvf_prepare`] before this helper to ensure all validators have
+/// finished preparing the relevant PVFs.
 pub async fn assert_para_throughput(
 	relay_client: &OnlineClient<PolkadotConfig>,
 	stop_after: u32,
@@ -119,9 +120,50 @@ pub async fn assert_para_throughput(
 	let expected_number_of_blocks = expected_number_of_blocks.into();
 
 	let candidate_count =
-		collect_para_throughput(relay_client, stop_after, ranges, |_| Ok(true)).await?;
+		collect_para_throughput(relay_client, stop_after, ranges, WarmUpBlock::Count, |_| Ok(true))
+			.await?;
 
 	assert_expected_number_of_blocks(candidate_count, expected_number_of_blocks).await
+}
+
+/// Like [`assert_para_throughput`], but does not count the relay chain block that ends the
+/// warm-up, i.e. the block in which the last tracked para gets its first backed candidate. The
+/// window of `stop_after` counted blocks starts with the block after it.
+///
+/// Use this for elastic-scaling paras, which use several cores per relay chain block. Their
+/// warm-up block is often only partly used: it may hold a single candidate while the following
+/// blocks hold one per core, because the collations for the other cores are not ready yet.
+/// [`assert_para_throughput`] counts that block, so depending on timing its total can be short by
+/// up to a whole block's worth of candidates (all cores but one).
+///
+/// Moving the start of the window by one block also moves its end by one block. If a test's window
+/// then ends on a block that never holds candidates for its paras (for example the first block
+/// after a session change), its counts go down instead of up, so check the test's per-block
+/// counts before using this helper.
+pub async fn assert_para_throughput_after_warm_up(
+	relay_client: &OnlineClient<PolkadotConfig>,
+	stop_after: u32,
+	expected_candidate_ranges: impl Into<HashMap<ParaId, Range<u32>>>,
+	expected_number_of_blocks: impl Into<HashMap<ParaId, (OnlineClient<PolkadotConfig>, Range<u32>)>>,
+) -> Result<(), anyhow::Error> {
+	let ranges = expected_candidate_ranges.into();
+	let expected_number_of_blocks = expected_number_of_blocks.into();
+
+	let candidate_count =
+		collect_para_throughput(relay_client, stop_after, ranges, WarmUpBlock::Skip, |_| Ok(true))
+			.await?;
+
+	assert_expected_number_of_blocks(candidate_count, expected_number_of_blocks).await
+}
+
+/// Whether [`collect_para_throughput`] counts the relay chain block in which the last tracked para
+/// gets its first backed candidate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WarmUpBlock {
+	/// Count it as the first block of the window.
+	Count,
+	/// Skip it, the window starts with the next block.
+	Skip,
 }
 
 /// Like [`assert_para_throughput`], but accepts a closure to validate each backed candidate
@@ -142,9 +184,15 @@ pub async fn assert_para_throughput_with<F>(
 where
 	F: Fn(&CandidateReceiptV2<H256>) -> Result<bool, anyhow::Error>,
 {
-	collect_para_throughput(relay_client, stop_after, expected_candidate_ranges, validate)
-		.await
-		.map(|_| ())
+	collect_para_throughput(
+		relay_client,
+		stop_after,
+		expected_candidate_ranges,
+		WarmUpBlock::Count,
+		validate,
+	)
+	.await
+	.map(|_| ())
 }
 
 /// Waits until every relaychain validator in `network` reports
@@ -196,6 +244,7 @@ async fn collect_para_throughput<F>(
 	relay_client: &OnlineClient<PolkadotConfig>,
 	stop_after: u32,
 	expected_candidate_ranges: impl Into<HashMap<ParaId, Range<u32>>>,
+	warm_up_block: WarmUpBlock,
 	validate: F,
 ) -> Result<HashMap<ParaId, Vec<CandidateReceiptV2<H256>>>, anyhow::Error>
 where
@@ -218,7 +267,8 @@ where
 		"First session change detected. Waiting for backed candidates from all tracked paras before counting."
 	);
 
-	let mut paras_seen = std::collections::HashSet::new();
+	let mut paras_seen = HashSet::new();
+	let mut warmed_up = false;
 	while let Some(block) = blocks_sub.next().await {
 		let block = block?;
 		log::debug!("Finalized relay chain block {}", block.number());
@@ -251,6 +301,19 @@ where
 				block.number()
 			);
 			continue;
+		}
+
+		// The first block by which all tracked paras have produced candidates ends the warm-up.
+		if !warmed_up {
+			warmed_up = true;
+			if warm_up_block == WarmUpBlock::Skip {
+				log::info!(
+					"All tracked paras have produced candidates by relay block {}. \
+					Counting from the next block.",
+					block.number()
+				);
+				continue;
+			}
 		}
 
 		current_block_count += 1;
