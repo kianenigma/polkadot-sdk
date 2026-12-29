@@ -57,7 +57,7 @@ pub struct BlockLength {
 	/// keeps the limit checked at validation in line with the room left in a real block. This is
 	/// the length counterpart of [`WeightsPerClass::max_extrinsic`].
 	///
-	/// If None, defaults to 5% of max block length.
+	/// If None, defaults to 5% of the largest `max` of all dispatch classes.
 	pub inherents_reserve: Option<u32>,
 }
 
@@ -79,13 +79,13 @@ impl BlockLength {
 
 	/// Returns the maximum header size.
 	pub fn max_header_size(&self) -> u32 {
-		self.max_header_size.unwrap_or_else(|| self.max_block_length() / 5)
+		self.max_header_size.unwrap_or_else(|| self.max_extrinsic() / 5)
 	}
 
 	/// Returns the length every block keeps for its header digest and inherents.
 	pub fn inherents_reserve(&self) -> u32 {
 		self.inherents_reserve
-			.unwrap_or_else(|| DEFAULT_INHERENTS_RESERVE_RATIO * self.max_block_length())
+			.unwrap_or_else(|| DEFAULT_INHERENTS_RESERVE_RATIO * self.max_extrinsic())
 	}
 
 	/// Returns the maximum length of a single extrinsic of `class`.
@@ -98,8 +98,8 @@ impl BlockLength {
 		}
 	}
 
-	/// The largest `max` of all classes.
-	fn max_block_length(&self) -> u32 {
+	/// The largest `max` of all dispatch classes: no single extrinsic can be longer.
+	fn max_extrinsic(&self) -> u32 {
 		*self
 			.max
 			.get(DispatchClass::Normal)
