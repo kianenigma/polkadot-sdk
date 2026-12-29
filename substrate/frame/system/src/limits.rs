@@ -53,7 +53,7 @@ pub struct BlockLength {
 	/// header digest and the inherents.
 	///
 	/// A non-mandatory extrinsic may be at most `max` of its class minus this, see
-	/// [`Self::max_extrinsic_of`]. Transactions are validated against an empty block, so this
+	/// [`Self::max_extrinsic`]. Transactions are validated against an empty block, so this
 	/// keeps the limit checked at validation in line with the room left in a real block. This is
 	/// the length counterpart of [`WeightsPerClass::max_extrinsic`].
 	///
@@ -79,21 +79,21 @@ impl BlockLength {
 
 	/// Returns the maximum header size.
 	pub fn max_header_size(&self) -> u32 {
-		self.max_header_size.unwrap_or_else(|| self.max_extrinsic() / 5)
+		self.max_header_size.unwrap_or_else(|| self.max_block() / 5)
 	}
 
 	/// Returns the length every block keeps for its header digest and inherents.
 	pub fn pre_extrinsic_reserve(&self) -> u32 {
 		self.pre_extrinsic_reserve
-			.unwrap_or_else(|| DEFAULT_PRE_EXTRINSIC_RESERVE_RATIO * self.max_extrinsic())
+			.unwrap_or_else(|| DEFAULT_PRE_EXTRINSIC_RESERVE_RATIO * self.max_block())
 	}
 
 	/// Returns the maximum length of a single extrinsic of `class`.
 	///
 	/// This is `max` of the class minus the pre-extrinsic reserve, except for
 	/// [`DispatchClass::Mandatory`]: the reserve is kept for the inherents, so it does not reduce
-	/// their own limit.
-	pub fn max_extrinsic_of(&self, class: DispatchClass) -> u32 {
+	/// their own limit. This is the length counterpart of [`WeightsPerClass::max_extrinsic`].
+	pub fn max_extrinsic(&self, class: DispatchClass) -> u32 {
 		let max = *self.max.get(class);
 		match class {
 			DispatchClass::Mandatory => max,
@@ -101,8 +101,9 @@ impl BlockLength {
 		}
 	}
 
-	/// The largest `max` of all dispatch classes: no single extrinsic can be longer.
-	fn max_extrinsic(&self) -> u32 {
+	/// The maximum length of a block: the largest `max` of all dispatch classes. This is the
+	/// length counterpart of [`BlockWeights::max_block`].
+	fn max_block(&self) -> u32 {
 		*self
 			.max
 			.get(DispatchClass::Normal)
@@ -558,21 +559,21 @@ mod tests {
 		// By default a twentieth of the largest class limit is kept.
 		let length = BlockLength::builder().normal_ratio(1_000, Perbill::from_percent(75)).build();
 		assert_eq!(length.pre_extrinsic_reserve(), 50);
-		assert_eq!(length.max_extrinsic_of(DispatchClass::Normal), 700);
-		assert_eq!(length.max_extrinsic_of(DispatchClass::Operational), 950);
-		assert_eq!(length.max_extrinsic_of(DispatchClass::Mandatory), 1_000);
+		assert_eq!(length.max_extrinsic(DispatchClass::Normal), 700);
+		assert_eq!(length.max_extrinsic(DispatchClass::Operational), 950);
+		assert_eq!(length.max_extrinsic(DispatchClass::Mandatory), 1_000);
 
 		let length = BlockLength::builder()
 			.normal_ratio(1_000, Perbill::from_percent(75))
 			.pre_extrinsic_reserve(100)
 			.build();
 		assert_eq!(length.pre_extrinsic_reserve(), 100);
-		assert_eq!(length.max_extrinsic_of(DispatchClass::Normal), 650);
-		assert_eq!(length.max_extrinsic_of(DispatchClass::Operational), 900);
+		assert_eq!(length.max_extrinsic(DispatchClass::Normal), 650);
+		assert_eq!(length.max_extrinsic(DispatchClass::Operational), 900);
 
 		// A reserve above a class limit leaves no room rather than underflowing.
 		let length = BlockLength::builder().max_length(1_000).pre_extrinsic_reserve(2_000).build();
-		assert_eq!(length.max_extrinsic_of(DispatchClass::Normal), 0);
+		assert_eq!(length.max_extrinsic(DispatchClass::Normal), 0);
 	}
 
 	#[test]

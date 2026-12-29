@@ -94,7 +94,7 @@ where
 		let length_limit = T::BlockLength::get();
 		let current_len = Pallet::<T>::block_size();
 		let added_len = u32::try_from(len).unwrap_or(u32::MAX);
-		let max_extrinsic = length_limit.max_extrinsic_of(info.class);
+		let max_extrinsic = length_limit.max_extrinsic(info.class);
 		if added_len > max_extrinsic {
 			log::debug!(
 				target: LOG_TARGET,
@@ -708,7 +708,7 @@ mod tests {
 			};
 
 			let block_length = <Test as Config>::BlockLength::get();
-			let normal_max = block_length.max_extrinsic_of(DispatchClass::Normal) as usize;
+			let normal_max = block_length.max_extrinsic(DispatchClass::Normal) as usize;
 			assert!(normal_max < normal_len_limit);
 			reset_check_weight(&normal, normal_max - 1, false);
 			reset_check_weight(&normal, normal_max, false);
@@ -723,7 +723,7 @@ mod tests {
 				pays_fee: Pays::Yes,
 			};
 			let operational_max =
-				block_length.max_extrinsic_of(DispatchClass::Operational) as usize;
+				block_length.max_extrinsic(DispatchClass::Operational) as usize;
 			reset_check_weight(&op, normal_len_limit, false);
 			reset_check_weight(&op, normal_len_limit + 100, false);
 			reset_check_weight(&op, operational_max, false);
@@ -737,7 +737,7 @@ mod tests {
 			let block_length = <Test as Config>::BlockLength::get();
 			let normal_len_limit = normal_length_limit();
 			let reserve = block_length.pre_extrinsic_reserve();
-			let normal_max = block_length.max_extrinsic_of(DispatchClass::Normal);
+			let normal_max = block_length.max_extrinsic(DispatchClass::Normal);
 			assert!(reserve > 0);
 			assert_eq!(normal_max, normal_len_limit - reserve);
 
@@ -767,7 +767,7 @@ mod tests {
 		new_test_ext().execute_with(|| {
 			let block_length = <Test as Config>::BlockLength::get();
 			let mandatory_limit = *block_length.max.get(DispatchClass::Mandatory);
-			assert_eq!(block_length.max_extrinsic_of(DispatchClass::Mandatory), mandatory_limit);
+			assert_eq!(block_length.max_extrinsic(DispatchClass::Mandatory), mandatory_limit);
 
 			let mandatory = DispatchInfo { class: DispatchClass::Mandatory, ..Default::default() };
 			BlockSize::<Test>::put(0);
