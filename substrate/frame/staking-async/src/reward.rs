@@ -229,6 +229,22 @@ impl<T: Config> EraRewardManager<T> {
 	}
 }
 
+/// The era of a pot cannot be found by its account, so it is the hint.
+impl<T: Config> frame_system::NameReferences<T> for crate::Pallet<T> {
+	type Hints = Option<(EraIndex, RewardKind)>;
+
+	fn name_references(
+		who: &T::AccountId,
+		pot: &Self::Hints,
+		naming: &mut frame_system::Naming<T>,
+	) {
+		let account = |(era, kind)| T::RewardPots::pot_account(RewardPot::Era(era, kind));
+		if pot.map(account).as_ref() == Some(who) {
+			naming.name(ReferenceReason::EraPot);
+		}
+	}
+}
+
 /// Default implementation of the staker reward calculator.
 ///
 /// Commission-based split: validator gets commission + proportional stake share,

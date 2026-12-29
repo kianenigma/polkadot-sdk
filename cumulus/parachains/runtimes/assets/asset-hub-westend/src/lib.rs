@@ -244,6 +244,7 @@ impl frame_system::Config for Runtime {
 		Nfts,
 		Uniques,
 		DelegatedStaking,
+		Staking,
 		Revive,
 	);
 	type MultiBlockMigrator = MultiBlockMigrations;

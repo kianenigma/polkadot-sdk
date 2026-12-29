@@ -109,6 +109,7 @@ impl frame_system::Config for Test {
 	type DbWeight = RocksDbWeight;
 	type Block = frame_system::mocking::MockBlock<Test>;
 	type AccountData = pallet_balances::AccountData<Balance>;
+	type ReferenceNaming = (Balances, Staking);
 }
 #[derive_impl(pallet_balances::config_preludes::TestDefaultConfig)]
 impl pallet_balances::Config for Test {
