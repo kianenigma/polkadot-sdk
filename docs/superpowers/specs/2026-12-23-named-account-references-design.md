@@ -208,6 +208,17 @@ both, and `can_deposit` allows it as well:
 - The ED was raised above the balance of an account. Then the balance still counts as if it was enough,
   until some of it is taken. So a change of the ED does not make anything fail for existing accounts.
 
+There are also two small changes to what an owner can do, since `frame_system` now knows why an account
+exists:
+
+- **A free balance that is already below the ED can be spent.** An account can be in this state when
+  something is held, and it exists for another reason than its balance, such as a delegation. Today, a
+  transfer of what is left fails with `Frozen` or `FundsUnavailable`, since `pallet-balances` always wants
+  to keep one ED for the account, even if the balance is no longer what keeps it alive.
+- **The ED has to stay if something relies on the account that was not counted before.** On a few old
+  accounts, a reference is missing, such as the one for session keys. These accounts get it back with their
+  names. Their owner has to remove the session keys first, and can take the rest of the balance after that.
+
 ## Existing accounts
 
 Old accounts stay valid. `AccountInfo` has its own `Decode`: `format` is in the place of `consumers`, and
@@ -245,7 +256,8 @@ Things to know about this:
 
 - **A chain with many accounts should not rely on the lazy way alone.** The first use of an old account
   reads about one more key for each pallet in the list, and no weight accounts for it. A multi-block
-  migration can call the same function for all accounts, right after the upgrade. The two Asset Hubs have
+  migration can call the same function for all accounts, right after the upgrade. Both ways can be used
+  together, and each chain decides. The two Asset Hubs have
   about 1.97 million and 0.42 million accounts, and a migration over all of them was done before, for
   the address mapping of `pallet-revive`.
 - **Tools** which decode accounts by the metadata cannot decode an old account anymore. They fail, and do
@@ -368,10 +380,11 @@ migration over all accounts.
 
 ## Before this can be merged
 
-1. **Convert the tests.** Many tests still use helpers like `add_test_provider`, which add a reference
+1. **A multi-block migration** that gives names to all accounts. This will be shipped next to the lazy
+   migration, and each chain decides which one it uses.
+2. **Convert the tests.** Many tests still use helpers like `add_test_provider`, which add a reference
    without a name. They should use a real reason, and then the helpers can be removed. This is about 110
    uses in 30 files.
-2. **A multi-block migration** that gives names to all accounts, for chains with many accounts.
 3. **Benchmarks**, at least for `System::poke_account`, which has no weight for now.
 4. **`ReferenceNaming` for all runtimes** in this repository. Only Asset Hub Westend, Westend and the node
    runtime have it.

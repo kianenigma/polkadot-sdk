@@ -129,6 +129,11 @@ fn removing_the_ed_needs_another_provider() {
 		System::add_test_provider(&ALICE);
 		assert_ok!(transfer(ALICE, BOB, 45));
 		assert_eq!(references(ALICE), (false, true));
+
+		// The balance does not provide for the account anymore, so what is left can be spent too.
+		assert_eq!(Balances::free_balance(ALICE), 5);
+		assert_ok!(transfer(ALICE, BOB, 5));
+		assert_eq!(references(ALICE), (false, true));
 	});
 }
 
