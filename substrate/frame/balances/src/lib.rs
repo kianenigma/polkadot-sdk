@@ -907,8 +907,9 @@ pub mod pallet {
 		/// - `origin`: Must be `Signed`.
 		/// - `who`: The accounts to prune. They do not need to exist.
 		///
-		/// This will waive the transaction fee if at least all but 10% of the accounts had an entry
-		/// to be removed. An account that is given more than once only counts the first time.
+		/// This will waive the transaction fee only if every given account had an entry to be
+		/// removed. Otherwise, or if an account is given more than once, the fee is paid, and the
+		/// empty entries are still removed.
 		#[pallet::call_index(12)]
 		#[pallet::weight(T::WeightInfo::prune_empty_holds_and_freezes(who.len() as u32))]
 		pub fn prune_empty_holds_and_freezes(
@@ -916,10 +917,7 @@ pub mod pallet {
 			who: Vec<T::AccountId>,
 		) -> DispatchResultWithPostInfo {
 			ensure_signed(origin)?;
-			if who.is_empty() {
-				return Ok(Pays::Yes.into());
-			}
-			let mut prune_count = 0;
+			let mut all_pruned = !who.is_empty();
 			for i in &who {
 				// `decode_len` is `None` if there is no entry. Do not use `get` here: it returns an
 				// empty list for a missing entry, and also for one that fails to decode.
@@ -931,16 +929,9 @@ pub mod pallet {
 				if empty_freezes {
 					Freezes::<T, I>::remove(i);
 				}
-				if empty_holds || empty_freezes {
-					prune_count.saturating_inc();
-				}
+				all_pruned &= empty_holds || empty_freezes;
 			}
-			let proportion_pruned = Perbill::from_rational(prune_count, who.len() as u32);
-			if proportion_pruned >= Perbill::from_percent(90) {
-				Ok(Pays::No.into())
-			} else {
-				Ok(Pays::Yes.into())
-			}
+			Ok(if all_pruned { Pays::No } else { Pays::Yes }.into())
 		}
 	}
 

@@ -311,37 +311,28 @@ fn prune_empty_holds_and_freezes_keeps_undecodable_entry() {
 }
 
 #[test]
-fn prune_empty_holds_and_freezes_is_free_only_if_useful() {
+fn prune_empty_holds_and_freezes_is_free_only_if_all_are_pruned() {
 	ExtBuilder::default().build_and_execute_with(|| {
 		// Nothing to prune.
 		assert_eq!(prune(vec![]), Pays::Yes);
 		assert_eq!(prune(vec![100]), Pays::Yes);
 
-		// 9 out of 10 is enough, and the 10th does not block the others.
-		(100..109).for_each(insert_empty_holds);
-		assert_eq!(prune((100..110).collect()), Pays::No);
+		// All accounts have an empty entry, in either map or in both.
+		(100..110).for_each(insert_empty_holds);
+		Freezes::<Test>::insert(109, BoundedVec::default());
+		Freezes::<Test>::insert(110, BoundedVec::default());
+		assert_eq!(prune((100..=110).collect()), Pays::No);
+		assert_eq!(Holds::<Test>::iter().count() + Freezes::<Test>::iter().count(), 0);
+
+		// A single account without one makes the call paid, but the others are still pruned.
+		(100..199).for_each(insert_empty_holds);
+		assert_eq!(prune((100..200).collect()), Pays::Yes);
 		assert_eq!(Holds::<Test>::iter().count(), 0);
 
-		// 8 out of 9 is not, but they are still pruned.
-		(100..108).for_each(insert_empty_holds);
-		assert_eq!(prune((100..109).collect()), Pays::Yes);
-		assert_eq!(Holds::<Test>::iter().count(), 0);
-	});
-}
-
-#[test]
-fn prune_empty_holds_and_freezes_counts_each_account_once() {
-	ExtBuilder::default().build_and_execute_with(|| {
-		// A repeated account is only useful the first time.
+		// The same goes for an account that is given twice.
 		insert_empty_holds(100);
 		assert_eq!(prune(vec![100, 100]), Pays::Yes);
-
-		// An account with two empty entries does not make up for one with none.
-		insert_empty_holds(100);
-		Freezes::<Test>::insert(100, BoundedVec::default());
-		assert_eq!(prune(vec![100, 101]), Pays::Yes);
 		assert!(!Holds::<Test>::contains_key(100));
-		assert!(!Freezes::<Test>::contains_key(100));
 	});
 }
 
