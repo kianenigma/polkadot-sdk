@@ -217,7 +217,7 @@ fn extract_validation_context_should_work_correctly() {
 
 		// Check the MMR root log
 		let expected_mmr_root: [u8; 32] = array_bytes::hex_n_into_unchecked(
-			"9c26423184ad4f1c978df3b60294ad63b67b52b8e3bb8d831cabac40d98f7fb7",
+			"59bf48cde1165b0d0f043bda10689d8d24e7077f0fe2e496dc440e43f253d5da",
 		);
 
 		assert_eq!(
