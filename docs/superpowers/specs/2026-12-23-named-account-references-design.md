@@ -175,29 +175,38 @@ Accounts store the reason as two bytes, the pallet index and the index of the re
 does not know them anymore, then the reference stays and counts as `BlockingConsumer`. Without this, the whole
 account could not be decoded, and would look empty.
 
-### Dust
+### Balances below the existential deposit
 
-There are two options for a free balance below the ED, if the account also exists for another reason,
-for example because it has a sufficient asset:
+An account can exist without having the ED, for example because it has a sufficient asset. What should
+happen if its owner then has a free balance that is above zero, but below the ED?
 
-| | Drop it (as today) | Keep it until the account is deleted |
+Today, `pallet-balances` removes such a balance. It is called dust, and the runtime decides where it goes,
+for example to the treasury. The account itself stays, because of the asset. This change makes it
+possible to do something else: the balance could stay as long as the account exists. The two options are:
+
+| | Remove the balance | Let the balance stay |
 |---|---|---|
 | Owner of the account | Loses less than the ED | Can still use it |
 | Wallets | No change | See balances below the ED |
-| Traits | No change | `can_deposit` and `can_withdraw` have new outcomes |
-| Runtime | No change | Has to tell `frame_system` what to do with the rest when the account is deleted |
-| Invariant | **An account with a balance always has a reference by `pallet-balances`** | An account with a balance can be deleted by another pallet |
+| `can_deposit`, `can_withdraw` | No change | Have new outcomes |
+| Runtime | No change | Has to define what happens to the balance when the account is deleted because of another pallet |
+| Can another pallet cause that an account with a balance is deleted? | **No** | Yes |
 
-**This draft drops it.** What has to be prevented is that an account is deleted by mistake, and dust has
-nothing to do with that. The invariant in the last row is worth more than an amount below the ED: when
-an account is deleted for whatever reason, it never contains a balance, so there is nothing to lose
-track of.
+**The proposal is to remove the balance, as today.** The reason is the last row. If every balance above
+zero is itself a reason to reference the account, then an account never contains a balance when it is
+deleted, no matter which pallet removed the last reference. So there is no balance that could get lost, or
+that somebody has to take care of. This is worth more than letting an owner keep less than the ED.
 
-There are two exceptions, and both follow from the same check in `can_be_below_ed`:
+It also does not weaken the main goal. That goal is that an _account_ is never deleted by mistake, and
+removing dust does not delete an account.
 
-- A `SystemProvider` account has no minimum balance.
-- If the ED is raised above the balance of an account, then the balance still counts until some of it is
-  taken. So a change of the ED does not make anything fail for existing accounts.
+There are two cases in which a balance below the ED stays. The function `can_be_below_ed` decides about
+both, and `can_deposit` allows it as well:
+
+- The account has a `SystemProvider`, so it does not need the ED. Anyone can send balance to it, like to
+  any other account, and there is no limit on how much.
+- The ED was raised above the balance of an account. Then the balance still counts as if it was enough,
+  until some of it is taken. So a change of the ED does not make anything fail for existing accounts.
 
 ## Existing accounts
 
