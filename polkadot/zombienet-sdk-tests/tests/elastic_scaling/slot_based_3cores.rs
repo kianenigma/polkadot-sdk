@@ -8,7 +8,7 @@ use crate::utils::maybe_enable_legacy_collator_protocol;
 use anyhow::anyhow;
 
 use cumulus_zombienet_sdk_helpers::{
-	assert_finality_lag, assert_para_throughput, assign_cores, wait_for_pvf_prepare,
+	assert_finality_lag, assert_para_throughput_after_warm_up, assign_cores, wait_for_pvf_prepare,
 };
 use polkadot_primitives::Id as ParaId;
 use serde_json::json;
@@ -108,7 +108,8 @@ async fn slot_based_3cores_test() -> Result<(), anyhow::Error> {
 	// change will be counted.
 	// Since the calculated backed candidate count is theoretical and the CI tests are observed to
 	// occasionally fail, let's apply 12.5% tolerance to the expected range: 39 - 12.5% =~ 34
-	assert_para_throughput(
+	// Skip the warm-up block: it sometimes holds a single candidate per para.
+	assert_para_throughput_after_warm_up(
 		&relay_client,
 		15,
 		[(ParaId::from(2100), 40..46), (ParaId::from(2200), 40..46)],
