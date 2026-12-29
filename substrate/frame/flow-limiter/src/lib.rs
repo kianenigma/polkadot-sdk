@@ -261,10 +261,14 @@ pub mod pallet {
 				Some(limit) => {
 					ensure!(!limit.window.is_zero(), Error::<T>::ZeroWindow);
 					let now = T::BlockNumberProvider::current_block_number();
-					Lanes::<T>::mutate(&*lane, |state| match state {
-						Some(state) => state.set_limit(now, limit),
-						None => *state = Some(LaneState::new(limit, now)),
-					});
+					let state = match Lanes::<T>::get(&*lane) {
+						Some(mut state) => {
+							state.set_limit(now, limit);
+							state
+						},
+						None => LaneState::new(limit, now),
+					};
+					Lanes::<T>::insert(&*lane, state);
 				},
 				None => Lanes::<T>::remove(&*lane),
 			}
