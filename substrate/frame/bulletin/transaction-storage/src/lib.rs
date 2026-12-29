@@ -2029,7 +2029,12 @@ impl<T: Config> Pallet<T> {
 			);
 		}
 
-		Ok(())
+		frame_system::Pallet::<T>::ensure_references(ReferenceReason::Authorization, |who| {
+			Authorizations::<T>::contains_key(AuthorizationScope::Account(who.clone())).into()
+		})?;
+		frame_system::Pallet::<T>::ensure_references(ReferenceReason::Authorizer, |who| {
+			AllowedAuthorizers::<T>::contains_key(who).into()
+		})
 	}
 }
 

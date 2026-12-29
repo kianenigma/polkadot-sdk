@@ -1480,9 +1480,14 @@ pub mod pallet {
 					encumbered == account.is_encumbered(),
 					"`Encumbered` does not match the balance"
 				);
+				let provides = Self::balance_is_providing(&who);
 				ensure!(
-					encumbered || account.free.is_zero() || Self::balance_is_providing(&who),
+					encumbered || account.free.is_zero() || provides,
 					"balance without a reference"
+				);
+				ensure!(
+					!provides || !account.free.is_zero() || Self::ed().is_zero(),
+					"`ExistentialDeposit` without a balance"
 				);
 				Ok(())
 			})

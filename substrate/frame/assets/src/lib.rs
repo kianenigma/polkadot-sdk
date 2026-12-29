@@ -178,6 +178,8 @@ use sp_runtime::{
 	ArithmeticError, DispatchError, TokenError,
 };
 
+#[cfg(any(feature = "try-runtime", test))]
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::{fmt::Debug, marker::PhantomData};
 use frame_support::{
@@ -2196,7 +2198,27 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 				return Err("Asset approvals count mismatch".into());
 			}
 		}
-		Ok(())
+		Self::check_references()
+	}
+
+	/// The number of references of an account matches the number of its assets. Those that do not
+	/// have a name yet are not checked, see [`ExistenceReason`].
+	fn check_references() -> Result<(), sp_runtime::TryRuntimeError> {
+		let mut assets = BTreeMap::<T::AccountId, (u32, u32)>::new();
+		for (_, who, account) in Account::<T, I>::iter() {
+			match account.reason {
+				ExistenceReason::EvictableConsumer => assets.entry(who).or_default().0 += 1,
+				ExistenceReason::SelfSufficient => assets.entry(who).or_default().1 += 1,
+				_ => {},
+			}
+		}
+		let expected = |who: &T::AccountId| assets.get(who).copied().unwrap_or_default();
+		frame_system::Pallet::<T>::ensure_references(ReferenceReason::<I>::Asset, |who| {
+			expected(who).0
+		})?;
+		frame_system::Pallet::<T>::ensure_references(ReferenceReason::<I>::SufficientAsset, |who| {
+			expected(who).1
+		})
 	}
 }
 

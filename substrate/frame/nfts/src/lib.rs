@@ -718,6 +718,21 @@ pub mod pallet {
 		IncompleteDepositTransfer,
 	}
 
+	#[pallet::hooks]
+	impl<T: Config<I>, I: 'static> Hooks<frame_system::pallet_prelude::BlockNumberFor<T>>
+		for Pallet<T, I>
+	{
+		#[cfg(feature = "try-runtime")]
+		fn try_state(
+			_n: frame_system::pallet_prelude::BlockNumberFor<T>,
+		) -> Result<(), sp_runtime::TryRuntimeError> {
+			frame_system::Pallet::<T>::ensure_references(
+				ReferenceReason::<I>::OwnershipAcceptance,
+				|who| OwnershipAcceptance::<T, I>::contains_key(who).into(),
+			)
+		}
+	}
+
 	#[pallet::call]
 	impl<T: Config<I>, I: 'static> Pallet<T, I> {
 		/// Issue a new collection of non-fungible items from a public origin.

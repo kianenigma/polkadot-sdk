@@ -805,7 +805,17 @@ impl<T: Config> Pallet<T> {
 
 		Self::check_delegates(ledger_map.clone())?;
 		Self::check_delegators(delegation_map, ledger_map)?;
+		Self::check_references()
+	}
 
+	fn check_references() -> Result<(), sp_runtime::TryRuntimeError> {
+		for reason in [ReferenceReason::Delegator, ReferenceReason::ProxyDelegator] {
+			frame_system::Pallet::<T>::ensure_references(reason, |who| {
+				Delegation::<T>::get(who)
+					.is_some_and(|delegation| delegation.reference_reason(who) == reason)
+					.into()
+			})?;
+		}
 		Ok(())
 	}
 

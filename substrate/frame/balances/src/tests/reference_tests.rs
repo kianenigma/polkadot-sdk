@@ -35,13 +35,16 @@ const LOCK: LockIdentifier = *b"testlock";
 
 /// ED of 10, and Alice and Bob have 100 each.
 fn build_and_execute(f: impl FnOnce()) {
+	UseSystem::set(true);
 	ExtBuilder::default().existential_deposit(10).build().execute_with(|| {
-		UseSystem::set(true);
+		let sum =
+			|| frame_system::Account::<Test>::iter().map(|(_, a)| a.data.total()).sum::<u64>();
+		// The issuance does not include the development accounts from genesis.
+		let not_issued = sum() - TotalIssuance::<Test>::get();
 		let _ = Balances::deposit_creating(&ALICE, 100);
 		let _ = Balances::deposit_creating(&BOB, 100);
 		f();
-		let sum = frame_system::Account::<Test>::iter().map(|(_, a)| a.data.total()).sum::<u64>();
-		assert_eq!(TotalIssuance::<Test>::get(), sum);
+		assert_eq!(TotalIssuance::<Test>::get() + not_issued, sum());
 		#[cfg(feature = "try-runtime")]
 		Balances::do_try_state(System::block_number()).unwrap();
 		UseSystem::set(false);
@@ -139,7 +142,8 @@ fn account_without_a_balance_is_not_endowed() {
 		// A pallet can do this when it is told that the account was killed.
 		assert_ok!(Balances::release_all(&TestId::Foo, &ALICE, Precision::BestEffort));
 
-		let is_endowed = |event| matches!(event, RuntimeEvent::Balances(crate::Event::Endowed { .. }));
+		let is_endowed =
+			|event| matches!(event, RuntimeEvent::Balances(crate::Event::Endowed { .. }));
 		assert!(!System::events().into_iter().any(|record| is_endowed(record.event)));
 		assert!(!System::account_exists(&ALICE));
 	});

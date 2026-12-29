@@ -1344,9 +1344,13 @@ pub mod pallet {
 		fn try_state(_n: BlockNumberFor<T>) -> Result<(), sp_runtime::TryRuntimeError> {
 			use frame_support::traits::GetStorageVersion;
 
-			if !<T::Deposit as deposit_payment::Deposit<T>>::SUPPORTS_PGAS ||
-				Self::on_chain_storage_version() != Self::in_code_storage_version()
-			{
+			if Self::on_chain_storage_version() != Self::in_code_storage_version() {
+				return Ok(());
+			}
+			frame_system::Pallet::<T>::ensure_references(ReferenceReason::Contract, |who| {
+				AccountInfo::<T>::is_contract(&T::AddressMapper::to_address(who)).into()
+			})?;
+			if !<T::Deposit as deposit_payment::Deposit<T>>::SUPPORTS_PGAS {
 				return Ok(());
 			}
 			migrations::native_to_pgas::Migration::<T>::check_native_deposits()

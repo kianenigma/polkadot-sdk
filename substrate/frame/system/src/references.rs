@@ -48,6 +48,8 @@ use frame_support::{
 };
 use scale_info::TypeInfo;
 use sp_runtime::{DispatchError, DispatchResult};
+#[cfg(any(feature = "std", feature = "try-runtime"))]
+use {frame_support::ensure, sp_runtime::TryRuntimeError};
 
 /// The encoding of a [`Config::RuntimeReferenceReason`]: the index of the pallet, and the index of
 /// its reason.
@@ -601,6 +603,53 @@ impl<T: Config> Pallet<T> {
 	/// The number of references that rely on the account `who`.
 	pub fn consumers(who: &T::AccountId) -> u32 {
 		Self::references(who).count_kind(|kind| kind.relies_on_account())
+	}
+}
+
+#[cfg(any(feature = "std", feature = "try-runtime"))]
+impl<T: Config> Pallet<T> {
+	/// Check every account:
+	///
+	/// - It follows the rules of [this module](self).
+	/// - No reference is missing, according to the pallets in [`Config::ReferenceNaming`]. Those
+	///   that need a hint are not checked.
+	pub fn do_try_state() -> Result<(), TryRuntimeError> {
+		Self::try_for_each_account(|who, references| {
+			// Also the case if the account cannot be decoded.
+			ensure!(!references.is_empty(), "account without a reference");
+			ensure!(
+				references.has_provider() || !references.is_relied_on(),
+				"something relies on an account without a provider"
+			);
+			let named = Self::name_references(who, references.clone(), &Default::default());
+			ensure!(named == *references, "reference of a pallet is missing");
+			Ok(())
+		})
+	}
+
+	/// Check that each account has exactly the `expected` number of references for `reason`.
+	///
+	/// For the `try_state` of the pallet that the reason belongs to.
+	pub fn ensure_references(
+		reason: impl Into<ReasonOf<T>>,
+		expected: impl Fn(&T::AccountId) -> u32,
+	) -> Result<(), TryRuntimeError> {
+		let reason = reason.into();
+		Self::try_for_each_account(|who, references| {
+			ensure!(references.count(reason) == expected(who), "wrong number of references");
+			Ok(())
+		})
+	}
+
+	fn try_for_each_account(
+		check: impl Fn(&T::AccountId, &References<ReasonOf<T>>) -> Result<(), TryRuntimeError>,
+	) -> Result<(), TryRuntimeError> {
+		Account::<T>::iter_keys().try_for_each(|who| {
+			let references = Self::references(&who);
+			check(&who, &references).inspect_err(|error| {
+				log::error!(target: crate::LOG_TARGET, "{who:?} has {references:?}: {error:?}");
+			})
+		})
 	}
 }
 

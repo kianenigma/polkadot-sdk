@@ -569,6 +569,35 @@ mod tests {
 	}
 
 	#[test]
+	fn try_state_finds_wrong_references() {
+		new_test_ext().execute_with(|| {
+			let error = |message| Err(sp_runtime::DispatchError::Other(message));
+			let keys = || System::ensure_references(Keys, |_| 1);
+			store_old(1, 1, 0);
+			HasKeys::set(true);
+			assert_ok!(System::do_try_state());
+			assert_ok!(keys());
+
+			// The account is named, and then `Keys` is lost.
+			assert_eq!(poke(&[]), Pays::No);
+			assert_ok!(System::remove_reference(&ALICE, Keys));
+			assert_eq!(System::do_try_state(), error("reference of a pallet is missing"));
+			assert_eq!(keys(), error("wrong number of references"));
+
+			// It has `Keys`, but nothing that provides for it.
+			HasKeys::set(false);
+			store_old(1, 0, 0);
+			assert_eq!(
+				System::do_try_state(),
+				error("something relies on an account without a provider")
+			);
+
+			store_old(0, 0, 0);
+			assert_eq!(System::do_try_state(), error("account without a reference"));
+		});
+	}
+
+	#[test]
 	fn view_function_shows_names_for_old_accounts() {
 		new_test_ext().execute_with(|| {
 			store_old(1, 1, 0);

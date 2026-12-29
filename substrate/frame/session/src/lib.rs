@@ -1222,6 +1222,13 @@ impl<T: Config> Pallet<T> {
 		}
 	}
 
+	/// Whether the account `who` has to be referenced for its keys.
+	fn has_referenced_keys(who: &T::AccountId) -> bool {
+		let has_keys = T::ValidatorIdOf::convert(who.clone())
+			.is_some_and(|validator| NextKeys::<T>::contains_key(&validator));
+		has_keys && !ExternallySetKeys::<T>::contains_key(who)
+	}
+
 	#[cfg(any(test, feature = "try-runtime"))]
 	pub fn do_try_state() -> Result<(), sp_runtime::TryRuntimeError> {
 		// Ensure that the validators are sorted
@@ -1229,7 +1236,9 @@ impl<T: Config> Pallet<T> {
 			DisabledValidators::<T>::get().windows(2).all(|pair| pair[0].0 <= pair[1].0),
 			"DisabledValidators is not sorted"
 		);
-		Ok(())
+		frame_system::Pallet::<T>::ensure_references(ReferenceReason::Keys, |who| {
+			Self::has_referenced_keys(who).into()
+		})
 	}
 }
 
@@ -1348,9 +1357,7 @@ impl<T: Config> frame_system::NameReferences<T> for Pallet<T> {
 	type Hints = ();
 
 	fn name_references(who: &T::AccountId, _: &(), naming: &mut frame_system::Naming<T>) {
-		let has_keys = T::ValidatorIdOf::convert(who.clone())
-			.is_some_and(|validator| NextKeys::<T>::contains_key(&validator));
-		if has_keys && !ExternallySetKeys::<T>::contains_key(who) {
+		if Self::has_referenced_keys(who) {
 			naming.name(ReferenceReason::Keys);
 		}
 	}

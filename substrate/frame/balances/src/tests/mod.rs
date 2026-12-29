@@ -243,7 +243,9 @@ impl ExtBuilder {
 		UseSystem::set(false);
 		other.build().execute_with(|| {
 			f();
-			if AutoTryState::get() {
+			// If the test switched to `System`, then the balances from genesis are not there. The
+			// second run checks this.
+			if AutoTryState::get() && !UseSystem::get() {
 				Balances::do_try_state(System::block_number()).unwrap();
 			}
 		});
