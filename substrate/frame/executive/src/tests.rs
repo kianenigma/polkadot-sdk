@@ -427,6 +427,9 @@ impl pallet_balances::WeightInfo for BalancesWeights {
 	fn burn_keep_alive() -> Weight {
 		Weight::zero()
 	}
+	fn prune_empty_holds_and_freezes(_u: u32) -> Weight {
+		Weight::zero()
+	}
 }
 
 #[derive_impl(pallet_balances::config_preludes::TestDefaultConfig)]

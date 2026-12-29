@@ -20,10 +20,20 @@
 use super::*;
 use crate::{
 	AdjustmentDirection::{Decrease as Dec, Increase as Inc},
-	Event,
+	Event, Freezes, Holds,
 };
-use frame_support::traits::{fungible::Unbalanced, tokens::Preservation::Expendable};
-use fungible::{hold::Mutate as HoldMutate, Inspect, Mutate};
+use frame_support::{
+	dispatch::Pays,
+	storage::unhashed,
+	traits::{
+		fungible::Unbalanced,
+		tokens::{IdAmount, Preservation::Expendable},
+	},
+	BoundedVec,
+};
+use fungible::{
+	hold::Mutate as HoldMutate, Inspect, InspectFreeze, InspectHold, Mutate, MutateFreeze,
+};
 
 /// Alice account ID for more readable tests.
 const ALICE: u64 = 1;
@@ -228,6 +238,121 @@ fn upgrade_accounts_should_work() {
 			assert_eq!(System::providers(&7), 0);
 			assert_eq!(System::consumers(&7), 0);
 		});
+}
+
+/// Store an empty list of holds for `who`, as releasing the last hold used to do.
+fn insert_empty_holds(who: u64) {
+	Holds::<Test>::insert(who, BoundedVec::default());
+}
+
+/// Call `prune_empty_holds_and_freezes` and return whether the caller has to pay for it.
+fn prune(who: Vec<u64>) -> Pays {
+	Balances::prune_empty_holds_and_freezes(Some(1).into(), who).unwrap().pays_fee
+}
+
+#[test]
+fn prune_empty_holds_and_freezes_removes_only_empty_entries() {
+	ExtBuilder::default().monied(true).build_and_execute_with(|| {
+		// Given: empty entries of an account that does not exist, and of one that does.
+		let (missing, existing) = (1337, 2);
+		assert!(!System::account_exists(&missing));
+		insert_empty_holds(missing);
+		insert_empty_holds(existing);
+		Freezes::<Test>::insert(existing, BoundedVec::default());
+
+		// Given: account 3 has an empty `Holds` and a real freeze, account 4 the opposite.
+		insert_empty_holds(3);
+		assert_ok!(Balances::set_freeze(&TestId::Foo, &3, 5));
+		Freezes::<Test>::insert(4, BoundedVec::default());
+		assert_ok!(Balances::hold(&TestId::Foo, &4, 5));
+
+		let all = [missing, existing, 3, 4];
+		let accounts = all.map(|who| (System::account(who), get_test_account_data(who)));
+		let issuance = TotalIssuance::<Test>::get();
+
+		// When
+		assert_eq!(prune(all.to_vec()), Pays::No);
+
+		// Then: only the real hold and the real freeze are left.
+		assert_eq!(all.map(|who| Holds::<Test>::contains_key(who)), [false, false, false, true]);
+		assert_eq!(all.map(|who| Freezes::<Test>::contains_key(who)), [false, false, true, false]);
+		assert_eq!(Balances::balance_on_hold(&TestId::Foo, &4), 5);
+		assert_eq!(Balances::balance_frozen(&TestId::Foo, &3), 5);
+
+		// Then: nothing else changed.
+		assert_eq!(all.map(|who| (System::account(who), get_test_account_data(who))), accounts);
+		assert_eq!(TotalIssuance::<Test>::get(), issuance);
+	});
+}
+
+#[test]
+fn prune_empty_holds_and_freezes_keeps_non_empty_entry_of_missing_account() {
+	ExtBuilder::default().build_and_execute_with(|| {
+		let hold = IdAmount { id: TestId::Foo, amount: 5 };
+		Holds::<Test>::insert(1337, BoundedVec::truncate_from(vec![hold]));
+
+		assert_eq!(prune(vec![1337]), Pays::Yes);
+		assert_eq!(Holds::<Test>::get(1337).len(), 1);
+	});
+}
+
+#[test]
+fn prune_empty_holds_and_freezes_keeps_undecodable_entry() {
+	ExtBuilder::default().build_and_execute_with(|| {
+		// One hold with an unknown reason. `Holds::get` falls back to an empty list.
+		let key = Holds::<Test>::hashed_key_for(1337);
+		unhashed::put_raw(&key, &[4, u8::MAX]);
+		assert!(Holds::<Test>::get(1337).is_empty());
+
+		assert_eq!(prune(vec![1337]), Pays::Yes);
+		assert_eq!(unhashed::get_raw(&key), Some(vec![4, u8::MAX]));
+		unhashed::kill(&key);
+	});
+}
+
+#[test]
+fn prune_empty_holds_and_freezes_is_free_only_if_useful() {
+	ExtBuilder::default().build_and_execute_with(|| {
+		// Nothing to prune.
+		assert_eq!(prune(vec![]), Pays::Yes);
+		assert_eq!(prune(vec![100]), Pays::Yes);
+
+		// 9 out of 10 is enough, and the 10th does not block the others.
+		(100..109).for_each(insert_empty_holds);
+		assert_eq!(prune((100..110).collect()), Pays::No);
+		assert_eq!(Holds::<Test>::iter().count(), 0);
+
+		// 8 out of 9 is not, but they are still pruned.
+		(100..108).for_each(insert_empty_holds);
+		assert_eq!(prune((100..109).collect()), Pays::Yes);
+		assert_eq!(Holds::<Test>::iter().count(), 0);
+	});
+}
+
+#[test]
+fn prune_empty_holds_and_freezes_counts_each_account_once() {
+	ExtBuilder::default().build_and_execute_with(|| {
+		// A repeated account is only useful the first time.
+		insert_empty_holds(100);
+		assert_eq!(prune(vec![100, 100]), Pays::Yes);
+
+		// An account with two empty entries does not make up for one with none.
+		insert_empty_holds(100);
+		Freezes::<Test>::insert(100, BoundedVec::default());
+		assert_eq!(prune(vec![100, 101]), Pays::Yes);
+		assert!(!Holds::<Test>::contains_key(100));
+		assert!(!Freezes::<Test>::contains_key(100));
+	});
+}
+
+#[test]
+fn prune_empty_holds_and_freezes_needs_signed_origin() {
+	ExtBuilder::default().build_and_execute_with(|| {
+		assert_noop!(
+			Balances::prune_empty_holds_and_freezes(RawOrigin::None.into(), vec![1]),
+			BadOrigin
+		);
+	});
 }
 
 #[test]

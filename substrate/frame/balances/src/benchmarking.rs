@@ -23,6 +23,7 @@ use super::*;
 use crate::Pallet as Balances;
 
 use frame_benchmarking::v2::*;
+use frame_support::BoundedVec;
 use frame_system::RawOrigin;
 use sp_runtime::traits::Bounded;
 use types::ExtraFlags;
@@ -358,6 +359,29 @@ mod benchmarks {
 		burn(RawOrigin::Signed(caller.clone()), burn_amount, true);
 
 		assert_eq!(Balances::<T, I>::free_balance(&caller), balance - burn_amount);
+	}
+
+	// Worst case: both entries of every account are empty, so both are removed.
+	#[benchmark]
+	fn prune_empty_holds_and_freezes(u: Linear<1, 1_000>) {
+		let caller: T::AccountId = whitelisted_caller();
+		let who = (0..u)
+			.map(|i| -> T::AccountId {
+				let user = account("user", i, SEED);
+				Holds::<T, I>::insert(&user, BoundedVec::default());
+				Freezes::<T, I>::insert(&user, BoundedVec::default());
+				user
+			})
+			.collect();
+
+		#[extrinsic_call]
+		_(RawOrigin::Signed(caller), who);
+
+		for i in 0..u {
+			let user: T::AccountId = account("user", i, SEED);
+			assert!(!Holds::<T, I>::contains_key(&user));
+			assert!(!Freezes::<T, I>::contains_key(&user));
+		}
 	}
 
 	impl_benchmark_test_suite! {

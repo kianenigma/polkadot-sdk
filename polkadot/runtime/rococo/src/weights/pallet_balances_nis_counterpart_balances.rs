@@ -198,4 +198,9 @@ impl<T: frame_system::Config> pallet_balances::WeightInfo for WeightInfo<T> {
 			.saturating_add(T::DbWeight::get().reads(1))
 			.saturating_add(T::DbWeight::get().writes(1))
 	}
+	/// PLACEHOLDER, not benchmarked yet. `upgrade_accounts` does one read and one write per account,
+	/// this call does two of each.
+	fn prune_empty_holds_and_freezes(u: u32, ) -> Weight {
+		Self::upgrade_accounts(u).saturating_mul(2)
+	}
 }

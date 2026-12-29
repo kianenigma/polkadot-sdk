@@ -82,6 +82,7 @@ pub trait WeightInfo {
 	fn force_adjust_total_issuance() -> Weight;
 	fn burn_allow_death() -> Weight;
 	fn burn_keep_alive() -> Weight;
+	fn prune_empty_holds_and_freezes(u: u32, ) -> Weight;
 }
 
 /// Weights for `pallet_balances` using the Substrate node and recommended hardware.
@@ -204,6 +205,11 @@ impl<T: frame_system::Config> WeightInfo for SubstrateWeight<T> {
 		// Minimum execution time: 21_490_000 picoseconds.
 		Weight::from_parts(22_702_000, 0)
 	}
+	/// PLACEHOLDER, not benchmarked yet. `upgrade_accounts` does one read and one write per account,
+	/// this call does two of each.
+	fn prune_empty_holds_and_freezes(u: u32, ) -> Weight {
+		Self::upgrade_accounts(u).saturating_mul(2)
+	}
 }
 
 // For backwards compatibility and tests.
@@ -324,5 +330,10 @@ impl WeightInfo for () {
 		//  Estimated: `0`
 		// Minimum execution time: 21_490_000 picoseconds.
 		Weight::from_parts(22_702_000, 0)
+	}
+	/// PLACEHOLDER, not benchmarked yet. `upgrade_accounts` does one read and one write per account,
+	/// this call does two of each.
+	fn prune_empty_holds_and_freezes(u: u32, ) -> Weight {
+		Self::upgrade_accounts(u).saturating_mul(2)
 	}
 }

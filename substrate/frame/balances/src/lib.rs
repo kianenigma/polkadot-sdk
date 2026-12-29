@@ -896,6 +896,52 @@ pub mod pallet {
 			)?;
 			Ok(())
 		}
+
+		/// Remove the [`Holds`] and [`Freezes`] entries of the given accounts that are an empty
+		/// list.
+		///
+		/// Such an entry means the same as no entry. It can be left over from when releasing the
+		/// last hold of an account kept an empty list in storage. Entries with a hold or a freeze
+		/// are never touched, and no balance is changed.
+		///
+		/// - `origin`: Must be `Signed`.
+		/// - `who`: The accounts to prune. They do not need to exist.
+		///
+		/// This will waive the transaction fee if at least all but 10% of the accounts had an entry
+		/// to be removed. An account that is given more than once only counts the first time.
+		#[pallet::call_index(12)]
+		#[pallet::weight(T::WeightInfo::prune_empty_holds_and_freezes(who.len() as u32))]
+		pub fn prune_empty_holds_and_freezes(
+			origin: OriginFor<T>,
+			who: Vec<T::AccountId>,
+		) -> DispatchResultWithPostInfo {
+			ensure_signed(origin)?;
+			if who.is_empty() {
+				return Ok(Pays::Yes.into());
+			}
+			let mut prune_count = 0;
+			for i in &who {
+				// `decode_len` is `None` if there is no entry. Do not use `get` here: it returns an
+				// empty list for a missing entry, and also for one that fails to decode.
+				let empty_holds = Holds::<T, I>::decode_len(i) == Some(0);
+				let empty_freezes = Freezes::<T, I>::decode_len(i) == Some(0);
+				if empty_holds {
+					Holds::<T, I>::remove(i);
+				}
+				if empty_freezes {
+					Freezes::<T, I>::remove(i);
+				}
+				if empty_holds || empty_freezes {
+					prune_count.saturating_inc();
+				}
+			}
+			let proportion_pruned = Perbill::from_rational(prune_count, who.len() as u32);
+			if proportion_pruned >= Perbill::from_percent(90) {
+				Ok(Pays::No.into())
+			} else {
+				Ok(Pays::Yes.into())
+			}
+		}
 	}
 
 	impl<T: Config<I>, I: 'static> Pallet<T, I> {
