@@ -90,11 +90,14 @@ impl BlockLength {
 
 	/// Returns the maximum length of a single extrinsic of `class`.
 	///
-	/// `None` for [`DispatchClass::Mandatory`]: inherents are not limited per extrinsic.
-	pub fn max_extrinsic_of(&self, class: DispatchClass) -> Option<u32> {
+	/// This is `max` of the class minus the inherents reserve, except for
+	/// [`DispatchClass::Mandatory`]: the reserve is kept for the inherents, so it does not reduce
+	/// their own limit.
+	pub fn max_extrinsic_of(&self, class: DispatchClass) -> u32 {
+		let max = *self.max.get(class);
 		match class {
-			DispatchClass::Mandatory => None,
-			_ => Some(self.max.get(class).saturating_sub(self.inherents_reserve())),
+			DispatchClass::Mandatory => max,
+			_ => max.saturating_sub(self.inherents_reserve()),
 		}
 	}
 
@@ -555,21 +558,21 @@ mod tests {
 		// By default a twentieth of the largest class limit is kept.
 		let length = BlockLength::builder().normal_ratio(1_000, Perbill::from_percent(75)).build();
 		assert_eq!(length.inherents_reserve(), 50);
-		assert_eq!(length.max_extrinsic_of(DispatchClass::Normal), Some(700));
-		assert_eq!(length.max_extrinsic_of(DispatchClass::Operational), Some(950));
-		assert_eq!(length.max_extrinsic_of(DispatchClass::Mandatory), None);
+		assert_eq!(length.max_extrinsic_of(DispatchClass::Normal), 700);
+		assert_eq!(length.max_extrinsic_of(DispatchClass::Operational), 950);
+		assert_eq!(length.max_extrinsic_of(DispatchClass::Mandatory), 1_000);
 
 		let length = BlockLength::builder()
 			.normal_ratio(1_000, Perbill::from_percent(75))
 			.inherents_reserve(100)
 			.build();
 		assert_eq!(length.inherents_reserve(), 100);
-		assert_eq!(length.max_extrinsic_of(DispatchClass::Normal), Some(650));
-		assert_eq!(length.max_extrinsic_of(DispatchClass::Operational), Some(900));
+		assert_eq!(length.max_extrinsic_of(DispatchClass::Normal), 650);
+		assert_eq!(length.max_extrinsic_of(DispatchClass::Operational), 900);
 
 		// A reserve above a class limit leaves no room rather than underflowing.
 		let length = BlockLength::builder().max_length(1_000).inherents_reserve(2_000).build();
-		assert_eq!(length.max_extrinsic_of(DispatchClass::Normal), Some(0));
+		assert_eq!(length.max_extrinsic_of(DispatchClass::Normal), 0);
 	}
 
 	#[test]
