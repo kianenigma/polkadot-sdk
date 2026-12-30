@@ -17,7 +17,7 @@
 
 //! Tests of the pallet, through a pallet that limits its transfers with it.
 
-use crate::{mock::*, Bucket, Error, Event, LaneLimit, LaneState, Lanes, Limit, Mode};
+use crate::{mock::*, Error, Event, LaneLimit, LaneState, Lanes, Limit, Mode, WindowState};
 use frame_support::{assert_noop, assert_ok, traits::ConstU32, BoundedVec};
 use pallet_transfers::{FlowLane, Transferred};
 use sp_runtime::{DispatchError, Perbill};
@@ -44,16 +44,21 @@ fn stored(asset: AssetId) -> LaneState<Balance, u64, ConstU32<3>> {
 }
 
 /// A window with `cap` per `window` blocks, `noted` since block `since`.
-fn bucket(cap: Balance, window: u64, noted: Balance, since: u64) -> Bucket<Balance, u64> {
-	Bucket { limit: Limit { cap, window }, noted, since }
+fn window_state(
+	cap: Balance,
+	window: u64,
+	noted: Balance,
+	since: u64,
+) -> WindowState<Balance, u64> {
+	WindowState { limit: Limit { cap, window }, noted, since }
 }
 
 fn lane_state(
-	buckets: Vec<Bucket<Balance, u64>>,
+	windows: Vec<WindowState<Balance, u64>>,
 	mode: Mode,
 	tripped: bool,
 ) -> LaneState<Balance, u64, ConstU32<3>> {
-	LaneState { buckets: BoundedVec::truncate_from(buckets), mode, tripped }
+	LaneState { windows: BoundedVec::truncate_from(windows), mode, tripped }
 }
 
 /// Documents what the pallet stores, for a leaky and a breaker lane. The other tests check
@@ -80,10 +85,14 @@ fn flow_limiter_state() {
 		));
 
 		// Then: both start empty.
-		assert_eq!(stored(DOT), lane_state(vec![bucket(100, 10, 0, 1)], Mode::Leaky, false));
+		assert_eq!(stored(DOT), lane_state(vec![window_state(100, 10, 0, 1)], Mode::Leaky, false));
 		assert_eq!(
 			stored(USD),
-			lane_state(vec![bucket(10, 10, 0, 1), bucket(35, 70, 0, 1)], breaker, false)
+			lane_state(
+				vec![window_state(10, 10, 0, 1), window_state(35, 70, 0, 1)],
+				breaker,
+				false
+			)
 		);
 
 		// When: 60 DOT in block 1, and 20 more in block 6.
@@ -92,15 +101,15 @@ fn flow_limiter_state() {
 		assert_ok!(transfer(DOT, 20));
 
 		// Then: 80 noted since block 1. In use in block 6: 80 - 100 * 5 / 10 = 30.
-		assert_eq!(stored(DOT), lane_state(vec![bucket(100, 10, 80, 1)], Mode::Leaky, false));
-		assert_eq!(stored(DOT).buckets[0].used(6), 30);
+		assert_eq!(stored(DOT), lane_state(vec![window_state(100, 10, 80, 1)], Mode::Leaky, false));
+		assert_eq!(stored(DOT).windows[0].used(6), 30);
 
 		// When: 5 DOT in block 20, when the window has long been empty.
 		roll_to(20);
 		assert_ok!(transfer(DOT, 5));
 
 		// Then: it counts from block 20 again.
-		assert_eq!(stored(DOT), lane_state(vec![bucket(100, 10, 5, 20)], Mode::Leaky, false));
+		assert_eq!(stored(DOT), lane_state(vec![window_state(100, 10, 5, 20)], Mode::Leaky, false));
 
 		// When: 8 USD in block 20. The day window reaches 80% of its cap.
 		assert_ok!(transfer(USD, 8));
@@ -108,7 +117,11 @@ fn flow_limiter_state() {
 		// Then: 8 noted in both windows, and the lane is tripped.
 		assert_eq!(
 			stored(USD),
-			lane_state(vec![bucket(10, 10, 8, 20), bucket(35, 70, 8, 20)], breaker, true)
+			lane_state(
+				vec![window_state(10, 10, 8, 20), window_state(35, 70, 8, 20)],
+				breaker,
+				true
+			)
 		);
 
 		// When: it is reset in block 30.
@@ -118,7 +131,11 @@ fn flow_limiter_state() {
 		// Then: both windows are empty from block 30, and it is no longer tripped.
 		assert_eq!(
 			stored(USD),
-			lane_state(vec![bucket(10, 10, 0, 30), bucket(35, 70, 0, 30)], breaker, false)
+			lane_state(
+				vec![window_state(10, 10, 0, 30), window_state(35, 70, 0, 30)],
+				breaker,
+				false
+			)
 		);
 	});
 }

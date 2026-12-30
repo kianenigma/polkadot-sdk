@@ -63,7 +63,7 @@
 //! `cap` and a `window`: at most `cap` can flow at once, and used capacity comes back linearly,
 //! all of it within `window` blocks. Over a period of `t` blocks a window therefore passes at most
 //! `cap * (1 + t / window)`. Rounding is always against the flow, and does not add up over time,
-//! see [`Bucket`].
+//! see [`WindowState`].
 //!
 //! A single [`FlowLimit::note`] checks every window of the lane, and passes only if the amount fits
 //! in all of them. So "at most 10k a day, 50k a week and 150k a month" is one lane with three
@@ -164,7 +164,7 @@ mod mock;
 mod tests;
 mod types;
 
-pub use types::{Bucket, InvalidLimit, LaneLimit, LaneState, Limit, Mode, Refused};
+pub use types::{InvalidLimit, LaneLimit, LaneState, Limit, Mode, Refused, WindowState};
 
 pub use pallet::*;
 

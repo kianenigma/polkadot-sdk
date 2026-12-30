@@ -197,7 +197,7 @@ where
 /// often the lane is used. Over a period of `t` blocks a window therefore passes at most
 /// `cap * (1 + t / window)`.
 #[derive(Encode, Decode, MaxEncodedLen, TypeInfo, Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Bucket<Balance, BlockNumber> {
+pub struct WindowState<Balance, BlockNumber> {
 	/// The limit of the window.
 	pub limit: Limit<Balance, BlockNumber>,
 	/// Everything that was noted since [`Self::since`].
@@ -207,7 +207,7 @@ pub struct Bucket<Balance, BlockNumber> {
 }
 
 impl<Balance: AtLeast32BitUnsigned + Copy, BlockNumber: AtLeast32BitUnsigned + Copy>
-	Bucket<Balance, BlockNumber>
+	WindowState<Balance, BlockNumber>
 {
 	/// A window with `limit` that is empty at `now`.
 	pub fn new(limit: Limit<Balance, BlockNumber>, now: BlockNumber) -> Self {
@@ -281,8 +281,8 @@ where
 	Balance: Clone + PartialEq + Eq + core::fmt::Debug,
 	BlockNumber: Clone + PartialEq + Eq + core::fmt::Debug,
 {
-	/// One bucket per window of the limit, in the same order.
-	pub buckets: BoundedVec<Bucket<Balance, BlockNumber>, MaxWindows>,
+	/// The windows of the limit, in the same order, and how much of each is used.
+	pub windows: BoundedVec<WindowState<Balance, BlockNumber>, MaxWindows>,
 	/// What the lane does when it fills up.
 	pub mode: Mode,
 	/// Whether the lane is tripped, see [`Mode::Breaker`].
@@ -297,9 +297,12 @@ where
 {
 	/// A lane with `limit`, empty at `now`.
 	pub fn new(limit: LaneLimit<Balance, BlockNumber, MaxWindows>, now: BlockNumber) -> Self {
-		let buckets =
-			limit.windows.iter().map(|limit| Bucket::new(*limit, now)).collect::<Vec<_>>();
-		Self { buckets: BoundedVec::truncate_from(buckets), mode: limit.mode, tripped: false }
+		let windows = limit
+			.windows
+			.iter()
+			.map(|limit| WindowState::new(*limit, now))
+			.collect::<Vec<_>>();
+		Self { windows: BoundedVec::truncate_from(windows), mode: limit.mode, tripped: false }
 	}
 
 	/// Note `amount` at `now`, in every window. Returns whether this tripped the lane.
@@ -310,19 +313,19 @@ where
 		if self.tripped {
 			return Err(Refused::Tripped);
 		}
-		if !self.buckets.iter().all(|bucket| bucket.fits(now, amount)) {
+		if !self.windows.iter().all(|window| window.fits(now, amount)) {
 			return Err(Refused::LimitReached);
 		}
 
-		for bucket in self.buckets.iter_mut() {
-			bucket.try_note(now, amount).map_err(|()| Refused::LimitReached)?;
+		for window in self.windows.iter_mut() {
+			window.try_note(now, amount).map_err(|()| Refused::LimitReached)?;
 		}
 
 		if let Mode::Breaker { trip_at } = self.mode {
 			self.tripped = self
-				.buckets
+				.windows
 				.iter()
-				.any(|bucket| bucket.used(now) >= trip_at.mul_ceil(bucket.limit.cap));
+				.any(|window| window.used(now) >= trip_at.mul_ceil(window.limit.cap));
 		}
 		Ok(self.tripped)
 	}
@@ -336,26 +339,26 @@ where
 		now: BlockNumber,
 		limit: LaneLimit<Balance, BlockNumber, MaxWindows>,
 	) {
-		let buckets = limit
+		let windows = limit
 			.windows
 			.iter()
 			.map(|limit| {
 				let used = self
-					.buckets
+					.windows
 					.iter()
 					.find(|old| old.limit.window == limit.window)
 					.map_or_else(Zero::zero, |old| old.used(now));
-				Bucket { limit: *limit, noted: used, since: now }
+				WindowState { limit: *limit, noted: used, since: now }
 			})
 			.collect::<Vec<_>>();
-		self.buckets = BoundedVec::truncate_from(buckets);
+		self.windows = BoundedVec::truncate_from(windows);
 		self.mode = limit.mode;
 	}
 
 	/// Untrip the lane and empty every window.
 	pub fn reset(&mut self, now: BlockNumber) {
-		for bucket in self.buckets.iter_mut() {
-			*bucket = Bucket::new(bucket.limit, now);
+		for window in self.windows.iter_mut() {
+			*window = WindowState::new(window.limit, now);
 		}
 		self.tripped = false;
 	}
@@ -366,94 +369,94 @@ mod tests {
 	use super::*;
 	use frame_support::traits::ConstU32;
 
-	fn bucket(cap: u128, window: u32) -> Bucket<u128, u32> {
-		Bucket::new(Limit { cap, window }, 0)
+	fn window_state(cap: u128, window: u32) -> WindowState<u128, u32> {
+		WindowState::new(Limit { cap, window }, 0)
 	}
 
 	#[test]
 	fn fills_up_to_cap_and_no_further() {
 		// Given
-		let mut bucket = bucket(100, 10);
+		let mut state = window_state(100, 10);
 
 		// When
-		assert_eq!(bucket.try_note(0, 60), Ok(()));
-		assert_eq!(bucket.try_note(0, 40), Ok(()));
+		assert_eq!(state.try_note(0, 60), Ok(()));
+		assert_eq!(state.try_note(0, 40), Ok(()));
 
 		// Then
-		assert_eq!(bucket.used(0), 100);
-		let full = bucket;
-		assert_eq!(bucket.try_note(0, 1), Err(()));
-		assert_eq!(bucket, full, "a failed note changes nothing");
-		assert_eq!(bucket.try_note(0, 0), Ok(()));
+		assert_eq!(state.used(0), 100);
+		let full = state;
+		assert_eq!(state.try_note(0, 1), Err(()));
+		assert_eq!(state, full, "a failed note changes nothing");
+		assert_eq!(state.try_note(0, 0), Ok(()));
 	}
 
 	#[test]
 	fn capacity_comes_back_linearly() {
 		// Given
-		let mut bucket = bucket(100, 10);
-		assert_eq!(bucket.try_note(0, 100), Ok(()));
+		let mut state = window_state(100, 10);
+		assert_eq!(state.try_note(0, 100), Ok(()));
 
 		// Then
-		assert_eq!(bucket.used(1), 90);
-		assert_eq!(bucket.used(5), 50);
-		assert_eq!(bucket.used(10), 0);
-		assert_eq!(bucket.used(1_000), 0);
+		assert_eq!(state.used(1), 90);
+		assert_eq!(state.used(5), 50);
+		assert_eq!(state.used(10), 0);
+		assert_eq!(state.used(1_000), 0);
 
 		// When
-		assert_eq!(bucket.try_note(5, 51), Err(()));
-		assert_eq!(bucket.try_note(5, 50), Ok(()));
+		assert_eq!(state.try_note(5, 51), Err(()));
+		assert_eq!(state.try_note(5, 50), Ok(()));
 
 		// Then
-		assert_eq!(bucket.used(5), 100);
-		assert_eq!(bucket.used(10), 50);
-		assert_eq!(bucket.used(15), 0);
+		assert_eq!(state.used(5), 100);
+		assert_eq!(state.used(10), 50);
+		assert_eq!(state.used(15), 0);
 	}
 
 	#[test]
 	fn comes_back_rounded_down() {
 		// Given
-		let mut bucket = bucket(10, 3);
-		assert_eq!(bucket.try_note(0, 10), Ok(()));
+		let mut state = window_state(10, 3);
+		assert_eq!(state.try_note(0, 10), Ok(()));
 
 		// Then: 3.33 and 6.67 came back.
-		assert_eq!(bucket.used(1), 7);
-		assert_eq!(bucket.used(2), 4);
-		assert_eq!(bucket.used(3), 0);
+		assert_eq!(state.used(1), 7);
+		assert_eq!(state.used(2), 4);
+		assert_eq!(state.used(3), 0);
 	}
 
 	#[test]
 	fn rounding_does_not_add_up_when_used_every_block() {
 		// Given: less than one unit comes back per block.
-		let mut bucket = bucket(10, 1_000);
-		assert_eq!(bucket.try_note(0, 10), Ok(()));
+		let mut state = window_state(10, 1_000);
+		assert_eq!(state.try_note(0, 10), Ok(()));
 
 		// When: the lane is touched in every block.
 		for now in 1..=500 {
-			assert_eq!(bucket.try_note(now, 0), Ok(()));
+			assert_eq!(state.try_note(now, 0), Ok(()));
 		}
 
 		// Then: exactly half is back, and the rest follows.
-		assert_eq!(bucket.used(500), 5);
-		assert_eq!(bucket.used(1_000), 0);
+		assert_eq!(state.used(500), 5);
+		assert_eq!(state.used(1_000), 0);
 	}
 
 	#[test]
 	fn matches_the_exact_formula_while_in_use() {
 		// Given
 		let (cap, window) = (1_000_003u128, 977u32);
-		let mut bucket = bucket(cap, window);
+		let mut state = window_state(cap, window);
 		let mut noted = 0u128;
 
 		// When: more than comes back is noted in every block, so the lane never empties.
 		for now in 0..500u32 {
 			let amount = cap / window as u128 + 1;
-			if bucket.try_note(now, amount).is_ok() {
+			if state.try_note(now, amount).is_ok() {
 				noted += amount;
 			}
 
 			// Then
-			assert_eq!(bucket.used(now), noted - cap * now as u128 / window as u128);
-			assert!(bucket.used(now) <= cap);
+			assert_eq!(state.used(now), noted - cap * now as u128 / window as u128);
+			assert!(state.used(now) <= cap);
 		}
 	}
 
@@ -469,16 +472,16 @@ mod tests {
 				seed as u128 % below
 			};
 
-			let mut bucket = bucket(cap, window);
+			let mut state = window_state(cap, window);
 			let mut passed = Vec::new();
 			let mut now = 0u32;
 			for _ in 0..5_000 {
 				now += random(3) as u32;
 				let amount = random(cap + 2);
-				if bucket.try_note(now, amount).is_ok() {
+				if state.try_note(now, amount).is_ok() {
 					passed.push((now, amount));
 				}
-				assert!(bucket.used(now) <= cap);
+				assert!(state.used(now) <= cap);
 			}
 
 			// Whatever the period, what passed in it is at most `cap * (1 + t / window)`.
@@ -499,26 +502,26 @@ mod tests {
 	#[test]
 	fn big_numbers_do_not_overflow() {
 		// Given
-		let mut bucket = bucket(u128::MAX, 1);
+		let mut state = window_state(u128::MAX, 1);
 
 		// When
-		assert_eq!(bucket.try_note(0, u128::MAX), Ok(()));
+		assert_eq!(state.try_note(0, u128::MAX), Ok(()));
 
 		// Then
-		assert_eq!(bucket.try_note(0, 1), Err(()));
-		assert_eq!(bucket.used(u32::MAX), 0);
-		assert_eq!(bucket.try_note(u32::MAX, u128::MAX), Ok(()));
+		assert_eq!(state.try_note(0, 1), Err(()));
+		assert_eq!(state.used(u32::MAX), 0);
+		assert_eq!(state.try_note(u32::MAX, u128::MAX), Ok(()));
 
 		// Given: `noted` cannot hold the second note, so the lane starts counting from block 1.
-		let mut bucket = Bucket::<u128, u32>::new(Limit { cap: u128::MAX, window: 2 }, 0);
-		assert_eq!(bucket.try_note(0, u128::MAX), Ok(()));
+		let mut state = window_state(u128::MAX, 2);
+		assert_eq!(state.try_note(0, u128::MAX), Ok(()));
 
 		// When
-		assert_eq!(bucket.try_note(1, u128::MAX / 2), Ok(()));
+		assert_eq!(state.try_note(1, u128::MAX / 2), Ok(()));
 
 		// Then
-		assert_eq!(bucket.used(1), u128::MAX);
-		assert_eq!(bucket.used(3), 0);
+		assert_eq!(state.used(1), u128::MAX);
+		assert_eq!(state.used(3), 0);
 	}
 
 	fn lane(windows: &[(u128, u32)], mode: Mode) -> LaneState<u128, u32, ConstU32<3>> {
@@ -570,9 +573,9 @@ mod tests {
 		lane.set_limit(5, limit(&[(20, 10)], Mode::Leaky));
 
 		// Then: nothing passes until what is in use is below the new cap.
-		assert_eq!(lane.buckets[0].used(5), 50);
+		assert_eq!(lane.windows[0].used(5), 50);
 		assert_eq!(lane.try_note(5, 1), Err(Refused::LimitReached));
-		assert_eq!(lane.buckets[0].used(20), 20);
+		assert_eq!(lane.windows[0].used(20), 20);
 		assert_eq!(lane.try_note(20, 1), Err(Refused::LimitReached));
 		assert_eq!(lane.try_note(21, 1), Ok(false));
 	}
@@ -588,8 +591,8 @@ mod tests {
 		// Then: after 10 blocks the short window is empty, while the long one gave back 1 of 10.
 		assert_eq!(lane.try_note(10, 7), Err(Refused::LimitReached));
 		assert_eq!(lane.try_note(10, 6), Ok(false));
-		assert_eq!(lane.buckets[0].used(10), 6);
-		assert_eq!(lane.buckets[1].used(10), 15);
+		assert_eq!(lane.windows[0].used(10), 6);
+		assert_eq!(lane.windows[1].used(10), 15);
 	}
 
 	#[test]
@@ -617,10 +620,10 @@ mod tests {
 	#[test]
 	fn a_block_number_that_goes_back_gives_nothing_back() {
 		// Given
-		let mut bucket = bucket(100, 10);
-		assert_eq!(bucket.try_note(50, 100), Ok(()));
+		let mut state = window_state(100, 10);
+		assert_eq!(state.try_note(50, 100), Ok(()));
 
 		// Then
-		assert_eq!(bucket.used(40), 100);
+		assert_eq!(state.used(40), 100);
 	}
 }
