@@ -1108,7 +1108,8 @@ impl pallet_message_queue::Config for Runtime {
 		cumulus_primitives_core::AggregateMessageOrigin,
 	>;
 	#[cfg(not(feature = "runtime-benchmarks"))]
-	type MessageProcessor = xcm_builder::ParkOnFlowLimit<
+	type MessageProcessor = pallet_flow_limiter::ParkRefused<
+		Runtime,
 		xcm_builder::ProcessXcmMessage<
 			AggregateMessageOrigin,
 			xcm_executor::XcmExecutor<xcm_config::XcmConfig>,
@@ -1693,6 +1694,7 @@ pub type MetaTxExtension = (
 	frame_system::CheckEra<Runtime>,
 	frame_system::CheckNonce<Runtime>,
 	frame_metadata_hash_extension::CheckMetadataHash<Runtime>,
+	pallet_flow_limiter::TripOnRefusal<Runtime>,
 );
 
 impl pallet_meta_tx::Config for Runtime {
@@ -1793,6 +1795,12 @@ impl pallet_flow_limiter::Config for Runtime {
 	type MaxWindows = ConstU32<4>;
 	type AdminOrigin = EnsureRoot<AccountId>;
 	type ResetOrigin = EnsureRoot<AccountId>;
+	type MessageOrigin = AggregateMessageOrigin;
+	type MessageQueue = MessageQueue;
+	// At the delivery fees of system chains, filling this takes about 40 WND, and about 200 WND
+	// from the relay chain. While a lane is closed, ordinary messages fill it too. Then all
+	// messages of that chain stop until these are released.
+	type MaxParkedBytes = ConstU32<{ 4 * 1024 * 1024 }>;
 }
 
 // Create the runtime by composing the FRAME pallets that were previously configured.
@@ -1937,6 +1945,7 @@ pub type TxExtension = cumulus_pallet_weight_reclaim::StorageWeightReclaim<
 		>,
 		frame_metadata_hash_extension::CheckMetadataHash<Runtime>,
 		pallet_revive::evm::tx_extension::SetOrigin<Runtime>,
+		pallet_flow_limiter::TripOnRefusal<Runtime>,
 	),
 >;
 
@@ -1969,6 +1978,7 @@ impl EthExtra for EthExtraImpl {
 			),
 			frame_metadata_hash_extension::CheckMetadataHash::<Runtime>::new(false),
 			pallet_revive::evm::tx_extension::SetOrigin::<Runtime>::new_from_eth_transaction(),
+			pallet_flow_limiter::TripOnRefusal::<Runtime>::new(),
 		)
 			.into()
 	}

@@ -177,6 +177,7 @@ fn construct_extrinsic_with_nonce(
 		)),
 		frame_metadata_hash_extension::CheckMetadataHash::new(false),
 		Default::default(),
+		Default::default(),
 	)
 		.into();
 	let payload = sp_runtime::generic::SignedPayload::new(call.clone(), tx_ext.clone()).unwrap();
@@ -5024,4 +5025,280 @@ fn wnd_teleports_with_bulletin_as_a_system_chain() {
 			assert!(!IsTeleporter::contains(asset, &origin));
 		}
 	});
+}
+
+/// A flow limit on what XCM takes out of accounts here, reached by an extrinsic and by a message
+/// from another chain. Both go through what the runtime has around them: its transaction
+/// extensions and its message queue.
+#[cfg(not(feature = "runtime-benchmarks"))]
+mod flow_limits {
+	use super::*;
+	use asset_hub_westend_runtime::{FlowLimiter, MessageQueue, RuntimeFlowLane};
+	use cumulus_primitives_core::AggregateMessageOrigin;
+	use frame_support::{
+		traits::{EnqueueMessage, QueueFootprintQuery},
+		weights::WeightMeter,
+	};
+	use pallet_flow_limiter::{LaneLimit, Lanes, Limit, Mode, Parked};
+	use sp_runtime::{BoundedVec, Perbill};
+	use xcm_executor::traits::{FeeManager, FeeReason};
+
+	const CAP: Balance = 100 * UNITS;
+	const SIBLING: u32 = 2000;
+
+	fn lane() -> RuntimeFlowLane {
+		RuntimeFlowLane::PolkadotXcm(pallet_xcm::FlowLane::Withdraw(
+			AssetId(WestendLocation::get()),
+		))
+	}
+
+	fn is_tripped() -> bool {
+		Lanes::<Runtime>::get(lane()).expect("the lane has a limit").tripped
+	}
+
+	fn account_of_sibling() -> AccountId {
+		LocationToAccountId::convert_location(&Location::new(1, Parachain(SIBLING))).unwrap()
+	}
+
+	fn set_cap_of(lane: RuntimeFlowLane, cap: Balance) {
+		let limit = LaneLimit {
+			windows: BoundedVec::truncate_from(vec![Limit { cap, window: 14_400 }]),
+			mode: Mode::Breaker { trip_at: Perbill::one() },
+		};
+		assert_ok!(FlowLimiter::set_limit(RuntimeOrigin::root(), Box::new(lane), Some(limit)));
+	}
+
+	fn set_cap(cap: Balance) {
+		set_cap_of(lane(), cap)
+	}
+
+	/// Alice and a sibling chain each have 10 times the cap of a breaker lane.
+	fn ext() -> sp_io::TestExternalities {
+		let mut ext = ExtBuilder::<Runtime>::default().with_tracing().build();
+		ext.execute_with(|| {
+			let alice = Sr25519Keyring::Alice.to_account_id();
+			assert_ok!(Balances::mint_into(&alice, 10 * CAP));
+			assert_ok!(Balances::mint_into(&account_of_sibling(), 10 * CAP));
+			set_cap(CAP);
+		});
+		ext
+	}
+
+	/// Moves `amount` from the account of the origin to Bob.
+	fn message(amount: Balance) -> Xcm<RuntimeCall> {
+		let fees: Asset = (WestendLocation::get(), UNITS).into();
+		Xcm::builder()
+			.withdraw_asset((WestendLocation::get(), amount))
+			.buy_execution(fees, Unlimited)
+			.deposit_asset(AllCounted(1), AccountId32 { network: None, id: BOB })
+			.build()
+	}
+
+	#[test]
+	fn an_extrinsic_over_the_limit_fails_and_trips_the_lane() {
+		ext().execute_with(|| {
+			let execute = |amount| {
+				construct_extrinsic(
+					Sr25519Keyring::Alice,
+					RuntimeCall::PolkadotXcm(pallet_xcm::Call::execute {
+						message: Box::new(VersionedXcm::from(message(amount))),
+						max_weight: Weight::from_parts(10_000_000_000, 1_000_000),
+					}),
+				)
+			};
+
+			// When
+			assert!(Executive::apply_extrinsic(execute(CAP + 1)).unwrap().is_err());
+
+			// Then
+			assert_eq!(Balances::free_balance(AccountId::from(BOB)), 0);
+			assert!(is_tripped());
+
+			// When: the lane is reset.
+			assert_ok!(FlowLimiter::reset(RuntimeOrigin::root(), Box::new(lane())));
+
+			// Then
+			assert_ok!(Executive::apply_extrinsic(execute(CAP)).unwrap());
+			assert!(Balances::free_balance(AccountId::from(BOB)) > CAP - UNITS);
+		});
+	}
+
+	fn chain() -> AggregateMessageOrigin {
+		AggregateMessageOrigin::Sibling(SIBLING.into())
+	}
+
+	/// Receive `message` from the sibling chain, and process it as at the start of a block.
+	fn receive(message: Xcm<RuntimeCall>) {
+		let bytes = VersionedXcm::from(message).encode();
+		MessageQueue::enqueue_message(bytes.as_slice().try_into().unwrap(), chain());
+		MessageQueue::on_initialize(1);
+	}
+
+	fn release() {
+		assert_ok!(FlowLimiter::release(RuntimeOrigin::root(), Box::new(chain())));
+		FlowLimiter::on_poll(1, &mut WeightMeter::new());
+		MessageQueue::on_initialize(1);
+	}
+
+	#[test]
+	fn a_message_over_the_limit_is_parked_and_arrives_after_a_reset() {
+		ext().execute_with(|| {
+			let bob = || Balances::free_balance(AccountId::from(BOB));
+
+			// When: a message moves more than the cap.
+			receive(message(CAP + UNITS));
+
+			// Then: nothing moved, the message is kept, and the lane is tripped.
+			assert_eq!((Balances::free_balance(account_of_sibling()), bob()), (10 * CAP, 0));
+			assert!(Parked::<Runtime>::contains_key(chain(), 0));
+			assert!(is_tripped());
+
+			// When: many more messages follow, which are all refused now.
+			for _ in 0..40 {
+				receive(message(UNITS));
+			}
+
+			// Then: none is lost, and nothing of them is left in the queue, where anyone could
+			// remove or execute them.
+			assert_eq!(Parked::<Runtime>::iter_prefix(chain()).count(), 41);
+			assert_eq!(MessageQueue::footprint(chain()).pages, 0);
+
+			// When: the cap is raised, the lane reset, and the messages released.
+			set_cap(2 * CAP);
+			assert_ok!(FlowLimiter::reset(RuntimeOrigin::root(), Box::new(lane())));
+			release();
+
+			// Then: all of them arrive, less the fees.
+			assert_eq!(Balances::free_balance(account_of_sibling()), 9 * CAP - 41 * UNITS);
+			assert!(bob() > CAP + 40 * UNITS);
+			assert_eq!(Parked::<Runtime>::iter_prefix(chain()).count(), 0);
+		});
+	}
+
+	/// Anyone can withdraw what a pool has unbonded, from staking to the pool. Nothing leaves the
+	/// system then, and the caller owns none of it.
+	#[test]
+	fn a_stranger_cannot_trip_a_lane_with_the_stake_of_a_pool() {
+		use asset_hub_westend_runtime::NominationPools;
+		ext().execute_with(|| {
+			let [alice, dave, charlie] =
+				[Sr25519Keyring::Alice, Sr25519Keyring::Dave, Sr25519Keyring::Charlie]
+					.map(|who| who.to_account_id());
+			assert_ok!(Balances::mint_into(&charlie, UNITS));
+			assert_ok!(Balances::mint_into(&dave, 10 * CAP));
+			let set_era = |index| {
+				pallet_staking_async::CurrentEra::<Runtime>::put(index);
+				pallet_staking_async::ActiveEra::<Runtime>::put(
+					pallet_staking_async::ActiveEraInfo { index, start: None },
+				);
+			};
+
+			// Given: a pool with twice the cap to withdraw, all of it Dave's.
+			set_era(1);
+			assert_ok!(NominationPools::create(
+				RuntimeOrigin::signed(alice.clone()),
+				CAP,
+				alice.clone().into(),
+				alice.clone().into(),
+				alice.into(),
+			));
+			let dave_origin = RuntimeOrigin::signed(dave.clone());
+			assert_ok!(NominationPools::join(dave_origin.clone(), 3 * CAP, 1));
+			assert_ok!(NominationPools::unbond(dave_origin, dave.clone().into(), 2 * CAP));
+			set_era(10);
+			let staking = RuntimeFlowLane::Staking(pallet_staking_async::FlowLane::Withdraw);
+			let pools =
+				RuntimeFlowLane::NominationPools(pallet_nomination_pools::FlowLane::Withdraw);
+			set_cap_of(staking.clone(), CAP);
+			set_cap_of(pools.clone(), CAP);
+
+			// When
+			assert_ok!(Executive::apply_extrinsic(construct_extrinsic(
+				Sr25519Keyring::Charlie,
+				RuntimeCall::NominationPools(
+					pallet_nomination_pools::Call::pool_withdraw_unbonded {
+						pool_id: 1,
+						num_slashing_spans: 0,
+					}
+				),
+			))
+			.unwrap());
+
+			// Then
+			assert_eq!(FlowLimiter::used(staking), Some(vec![0]));
+
+			// When: the pool is destroyed, so that anyone can pay out its members.
+			assert_ok!(NominationPools::set_state(
+				RuntimeOrigin::signed(Sr25519Keyring::Alice.to_account_id()),
+				1,
+				pallet_nomination_pools::PoolState::Destroying
+			));
+			let pay_out_dave = |caller| {
+				let call = pallet_nomination_pools::Call::withdraw_unbonded {
+					member_account: dave.clone().into(),
+					num_slashing_spans: 0,
+				};
+				Executive::apply_extrinsic(construct_extrinsic(caller, call.into())).unwrap()
+			};
+			let is_tripped = || Lanes::<Runtime>::get(&pools).unwrap().tripped;
+
+			// Then: it is refused for everyone, but only Dave trips the lane with that.
+			assert!(pay_out_dave(Sr25519Keyring::Charlie).is_err());
+			assert!(!is_tripped());
+			assert!(pay_out_dave(Sr25519Keyring::Dave).is_err());
+			assert!(is_tripped());
+		});
+	}
+
+	/// The executor traps what a program leaves behind, and burns what it cannot trap.
+	#[test]
+	fn assets_are_trapped_and_fees_are_paid_even_if_deposits_are_closed() {
+		ext().execute_with(|| {
+			let alice = Sr25519Keyring::Alice.to_account_id();
+			let trap_account = PolkadotXcm::trap_account().unwrap();
+			// It exists on a live chain.
+			assert_ok!(Balances::mint_into(&trap_account, ExistentialDeposit::get()));
+			let issuance = Balances::total_issuance();
+
+			// Given: nothing can be deposited by XCM.
+			let deposits = RuntimeFlowLane::PolkadotXcm(pallet_xcm::FlowLane::Deposit(AssetId(
+				WestendLocation::get(),
+			)));
+			let closed = LaneLimit {
+				windows: BoundedVec::truncate_from(vec![Limit { cap: 0, window: 1 }]),
+				mode: Mode::Leaky,
+			};
+			assert_ok!(FlowLimiter::set_limit(
+				RuntimeOrigin::root(),
+				Box::new(deposits),
+				Some(closed)
+			));
+
+			// When: a program succeeds, and leaves what it withdrew behind.
+			assert_ok!(PolkadotXcm::execute(
+				RuntimeOrigin::signed(alice),
+				Box::new(VersionedXcm::from(
+					Xcm::builder_unsafe().withdraw_asset((WestendLocation::get(), UNITS)).build()
+				)),
+				Weight::from_parts(10_000_000_000, 1_000_000),
+			));
+
+			// Then: it is in the trap account, where Alice can claim it.
+			assert_eq!(Balances::free_balance(&trap_account), ExistentialDeposit::get() + UNITS);
+
+			// When: delivery fees are paid.
+			let fees = AssetsInHolding::new_from_fungible_credit(
+				WestendLocation::get().into(),
+				Box::new(<Balances as fungible::Balanced<_>>::issue(UNITS)),
+			);
+			<XcmConfig as xcm_executor::Config>::FeeManager::handle_fee(
+				fees,
+				None,
+				FeeReason::ChargeFees,
+			);
+
+			// Then: they are not burned.
+			assert_eq!(Balances::total_issuance(), issuance + UNITS);
+		});
+	}
 }
