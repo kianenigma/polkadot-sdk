@@ -87,7 +87,7 @@
 //! ```
 //!
 //! What a single note does, for example a PSM mint with a limit of 10k a day, 50k a week and 250k
-//! a month:
+//! a month, and 6k, 20k and 90k of each used, respectively:
 //!
 //! ```text
 //!  Psm::mint(3k dotUSD)
