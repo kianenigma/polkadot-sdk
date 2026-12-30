@@ -212,6 +212,15 @@ fn set_limit_checks_its_input() {
 			),
 			Error::<Test>::ZeroWindow
 		);
+		// 100 per 70 blocks never refuses what 10 per 10 blocks lets through.
+		assert_noop!(
+			FlowLimiter::set_limit(
+				RuntimeOrigin::root(),
+				lane(DOT),
+				Some(limit(&[(10, 10), (100, 70)], Mode::Leaky))
+			),
+			Error::<Test>::RedundantWindow
+		);
 		assert_noop!(
 			FlowLimiter::reset(RuntimeOrigin::signed(RESETTER), lane(DOT)),
 			Error::<Test>::NoLimit

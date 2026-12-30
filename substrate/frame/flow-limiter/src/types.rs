@@ -83,7 +83,9 @@ pub enum Mode {
 /// The limit of a lane: one or more windows, all checked by a single note, and what to do when
 /// one fills up.
 ///
-/// For example, at most 10k a day, 50k a week and 250k a month is three windows of one lane.
+/// For example, at most 10k a day, 50k a week and 150k a month is three windows of one lane.
+///
+/// See [`Self::validate`] for which limits make sense.
 #[derive(
 	Encode,
 	Decode,
@@ -106,6 +108,62 @@ where
 	pub windows: BoundedVec<Limit<Balance, BlockNumber>, MaxWindows>,
 	/// What the lane does when it fills up.
 	pub mode: Mode,
+}
+
+/// Why a [`LaneLimit`] makes no sense, see [`LaneLimit::validate`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InvalidLimit {
+	/// There are no windows.
+	NoWindows,
+	/// A window is zero blocks long.
+	ZeroWindow,
+	/// A window can never refuse anything that another window lets through.
+	RedundantWindow,
+}
+
+impl<Balance, BlockNumber, MaxWindows> LaneLimit<Balance, BlockNumber, MaxWindows>
+where
+	Balance: AtLeast32BitUnsigned + Copy + core::fmt::Debug,
+	BlockNumber: AtLeast32BitUnsigned + Copy + core::fmt::Debug,
+	MaxWindows: Get<u32>,
+{
+	/// Check that every window can matter.
+	///
+	/// A window `a` can never refuse anything if another window `b` is at least as tight on both
+	/// counts: `b.cap <= a.cap` and `b.cap / b.window <= a.cap / a.window`. What `b` lets through
+	/// is then at most `b.cap` at once and comes at most at `b`'s rate, which `a` drains at least
+	/// as fast, so `a` never holds more than `b.cap`. For example, 100k a week next to 10k a day:
+	/// a day lets at most 10k through at once and 70k a week on average, so the week never holds
+	/// more than 10k of its 100k. The same holds for 250k a month next to 50k a week.
+	pub fn validate(&self) -> Result<(), InvalidLimit> {
+		if self.windows.is_empty() {
+			return Err(InvalidLimit::NoWindows);
+		}
+		if self.windows.iter().any(|limit| limit.window.is_zero()) {
+			return Err(InvalidLimit::ZeroWindow);
+		}
+
+		let redundant = |a: &Limit<Balance, BlockNumber>, b: &Limit<Balance, BlockNumber>| {
+			// `b.cap / b.window <= a.cap / a.window`, as `ceil(b.cap * a.window / b.window) <=
+			// a.cap`. A result that does not fit in 128 bits is more than any cap.
+			let b_rate_within_a = multiply_by_rational_with_rounding(
+				b.cap.saturated_into(),
+				a.window.saturated_into(),
+				b.window.saturated_into(),
+				Rounding::Up,
+			)
+			.is_some_and(|scaled| scaled <= a.cap.saturated_into());
+			b.cap <= a.cap && b_rate_within_a
+		};
+		for (i, a) in self.windows.iter().enumerate() {
+			for (j, b) in self.windows.iter().enumerate() {
+				if i != j && redundant(a, b) {
+					return Err(InvalidLimit::RedundantWindow);
+				}
+			}
+		}
+		Ok(())
+	}
 }
 
 /// One window of a lane and how much of it is used.
@@ -440,6 +498,35 @@ mod tests {
 		let windows =
 			windows.iter().map(|&(cap, window)| Limit { cap, window }).collect::<Vec<_>>();
 		LaneLimit { windows: BoundedVec::truncate_from(windows), mode }
+	}
+
+	#[test]
+	fn validate_rejects_windows_that_never_refuse() {
+		let check = |windows: &[(u128, u32)]| limit(windows, Mode::Leaky).validate();
+
+		assert_eq!(check(&[]), Err(InvalidLimit::NoWindows));
+		assert_eq!(check(&[(10, 0)]), Err(InvalidLimit::ZeroWindow));
+		assert_eq!(check(&[(10, 10)]), Ok(()));
+
+		// A day of 10 blocks, a week of 70, a month of 300.
+		assert_eq!(check(&[(10, 10), (35, 70)]), Ok(()));
+		assert_eq!(check(&[(10, 10), (50, 70), (150, 300)]), Ok(()));
+		// The week drains faster than the day fills it.
+		assert_eq!(check(&[(10, 10), (100, 70)]), Err(InvalidLimit::RedundantWindow));
+		// The month drains faster than the week fills it.
+		assert_eq!(check(&[(10, 10), (50, 70), (250, 300)]), Err(InvalidLimit::RedundantWindow));
+		// The day refills slower than the week, and has a smaller cap: the week never refuses.
+		assert_eq!(check(&[(10, 100), (50, 70)]), Err(InvalidLimit::RedundantWindow));
+		// The same rate, so the larger cap never refuses.
+		assert_eq!(check(&[(10, 10), (70, 70)]), Err(InvalidLimit::RedundantWindow));
+		// The same window twice.
+		assert_eq!(check(&[(10, 10), (10, 10)]), Err(InvalidLimit::RedundantWindow));
+		// Big numbers do not overflow: a big slow window and a smaller fast one both matter.
+		assert_eq!(check(&[(u128::MAX, u32::MAX), (u128::MAX / 2, 1)]), Ok(()));
+		assert_eq!(
+			check(&[(u128::MAX, 1), (u128::MAX / 2, u32::MAX)]),
+			Err(InvalidLimit::RedundantWindow)
+		);
 	}
 
 	#[test]

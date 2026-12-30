@@ -65,8 +65,9 @@
 //! see [`Bucket`].
 //!
 //! A single [`FlowLimit::note`] checks every window of the lane, and passes only if the amount fits
-//! in all of them. So "at most 10k a day, 50k a week and 250k a month" is one lane with three
-//! windows, and the pallet that moves the value calls `note` once.
+//! in all of them. So "at most 10k a day, 50k a week and 150k a month" is one lane with three
+//! windows, and the pallet that moves the value calls `note` once. A window that can never refuse
+//! anything another window lets through is rejected, see [`LaneLimit::validate`].
 //!
 //! One window over time. Each `|` is a note, which adds to what is in use. Each `\` is capacity
 //! coming back, `cap / window` per block, until the window is empty:
@@ -86,7 +87,7 @@
 //!  A: a note on an empty window.  B: a note on top of what is still in use.
 //! ```
 //!
-//! What a single note does, for example a PSM mint with a limit of 10k a day, 50k a week and 250k
+//! What a single note does, for example a PSM mint with a limit of 10k a day, 50k a week and 150k
 //! a month, and 6k, 20k and 90k of each used, respectively:
 //!
 //! ```text
@@ -100,7 +101,7 @@
 //!    +--------+-------+--------+------------------+
 //!    | day    |   10k |     6k |   9k  fits       |
 //!    | week   |   50k |    20k |  23k  fits       |
-//!    | month  |  250k |    90k |  93k  fits       |
+//!    | month  |  150k |    90k |  93k  fits       |
 //!    +--------+-------+--------+------------------+
 //!    |
 //!    +-- tripped, or over the cap in any window?
@@ -162,7 +163,7 @@ mod mock;
 mod tests;
 mod types;
 
-pub use types::{Bucket, LaneLimit, LaneState, Limit, Mode, Refused};
+pub use types::{Bucket, InvalidLimit, LaneLimit, LaneState, Limit, Mode, Refused};
 
 pub use pallet::*;
 
@@ -240,6 +241,8 @@ pub mod pallet {
 		NoWindows,
 		/// The window of a limit cannot be zero.
 		ZeroWindow,
+		/// A window of the limit can never refuse anything that another window lets through.
+		RedundantWindow,
 		/// The lane has no limit.
 		NoLimit,
 	}
@@ -265,8 +268,11 @@ pub mod pallet {
 				return Ok(());
 			};
 
-			ensure!(!limit.windows.is_empty(), Error::<T>::NoWindows);
-			ensure!(limit.windows.iter().all(|w| !w.window.is_zero()), Error::<T>::ZeroWindow);
+			limit.validate().map_err(|invalid| match invalid {
+				InvalidLimit::NoWindows => Error::<T>::NoWindows,
+				InvalidLimit::ZeroWindow => Error::<T>::ZeroWindow,
+				InvalidLimit::RedundantWindow => Error::<T>::RedundantWindow,
+			})?;
 			let now = T::BlockNumberProvider::current_block_number();
 			let new_lane_state = match Lanes::<T>::get(&*lane) {
 				Some(mut lane_state) => {
