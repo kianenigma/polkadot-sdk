@@ -39,14 +39,22 @@
 //! message back and leaves it in the queue as overweight, so anyone can execute it again once the
 //! lane has room. A local execution over a limit fails, and the extrinsic with it.
 //!
-//! ## Transactional context
+//! ## Order and transactional context
 //!
-//! A note is a storage write, so it must be rolled back together with the move it notes:
+//! [`FlowLimit`] asks to be called last, and in a transactional context. The transactor makes each
+//! move and its note one storage transaction, so either both happen or neither:
+//!
+//! - **Out of an account, and transfers:** the move comes first. A message that asks for more than
+//!   the account has then fails as usual, instead of being parked for a limit it never reached.
+//! - **Into an account:** the note comes first, since a refusal has to give the assets back to the
+//!   message's holding, and a deposit consumes them. If the deposit then fails, its note is rolled
+//!   back. The executor tries failed deposits a second time, which would otherwise count twice.
+//!
+//! What is rolled back beyond a single move depends on the context:
 //!
 //! - Within a message, the executor must run instructions through a real
-//!   `Config::TransactionalProcessor` such as [`crate::FrameTransactionalProcessor`]. With `()`, a
-//!   note followed by a failure in the same instruction would stay, and count value that did not
-//!   move.
+//!   `Config::TransactionalProcessor` such as [`crate::FrameTransactionalProcessor`]. With `()`, an
+//!   instruction that moves several assets and fails on a later one keeps the earlier ones.
 //! - A parked message relies on the message queue rolling back everything it did. The queue runs
 //!   each message in a storage transaction and rolls it back on an error.
 //! - A local `pallet-xcm` execution fails the extrinsic if the message is incomplete, which rolls
@@ -56,7 +64,11 @@
 //! intended: the assets did leave the account, into the message's holding, and are trapped there.
 
 use core::marker::PhantomData;
-use frame_support::traits::{Contains, FlowLimit, ProcessMessage, ProcessMessageError};
+use frame_support::{
+	storage::{with_transaction, TransactionOutcome},
+	traits::{Contains, FlowLimit, ProcessMessage, ProcessMessageError},
+};
+use sp_runtime::DispatchError;
 use sp_weights::{Weight, WeightMeter};
 use xcm::prelude::*;
 use xcm_executor::{traits::TransactAsset, AssetsInHolding};
@@ -138,10 +150,63 @@ impl<
 		Ok(())
 	}
 
-	/// Note every fungible asset of `what` entering an account.
-	fn note_in_holding(what: &AssetsInHolding) -> XcmResult {
-		what.fungible_assets_iter().try_for_each(|asset| Self::note_in(&asset))
+	/// Take `what` out of the account of `who` with `take`, then note it. Both or neither.
+	fn take_and_note<R>(
+		what: &Asset,
+		who: &Location,
+		take: impl FnOnce() -> Result<R, XcmError>,
+	) -> Result<R, XcmError> {
+		transactional(|| {
+			let taken = take()?;
+			// If refused, `taken` is dropped in here, so what dropping it does is rolled back too.
+			Self::note_out(what, who)?;
+			Ok(taken)
+		})
+		.unwrap_or(Err(XcmError::ExceedsStackLimit))
 	}
+
+	/// Transfer `what` out of the account of `from` with `transfer`, then note it. Both or neither.
+	fn transfer_and_note<R>(
+		what: &Asset,
+		from: &Location,
+		transfer: impl FnOnce() -> Result<R, XcmError>,
+	) -> Result<R, XcmError> {
+		Self::take_and_note(what, from, || {
+			let transferred = transfer()?;
+			Self::note_in(what)?;
+			Ok(transferred)
+		})
+	}
+
+	/// Note `what`, then put it into an account with `deposit`. Both or neither.
+	///
+	/// Rolls back everything `deposit` did if it fails, so `deposit` must return all of `what`
+	/// then. Transactors do, since they are given one asset at a time.
+	fn note_and_deposit<R>(
+		mut what: AssetsInHolding,
+		deposit: impl FnOnce(AssetsInHolding) -> Result<R, (AssetsInHolding, XcmError)>,
+	) -> Result<R, (AssetsInHolding, XcmError)> {
+		let result = transactional(|| {
+			let what = core::mem::replace(&mut what, AssetsInHolding::new());
+			let noted = what.fungible_assets_iter().try_for_each(|asset| Self::note_in(&asset));
+			match noted {
+				Ok(()) => deposit(what),
+				Err(error) => Err((what, error)),
+			}
+		});
+		// If the closure did not run, `what` is still here.
+		result.unwrap_or_else(|_| Err((what, XcmError::ExceedsStackLimit)))
+	}
+}
+
+/// Run `f` in a storage transaction that is rolled back if `f` fails.
+///
+/// The outer error means that `f` did not run, because there are too many nested transactions.
+fn transactional<R, E>(f: impl FnOnce() -> Result<R, E>) -> Result<Result<R, E>, DispatchError> {
+	with_transaction(|| match f() {
+		Ok(result) => TransactionOutcome::Commit(Ok(Ok(result))),
+		Err(error) => TransactionOutcome::Rollback(Ok(Err(error))),
+	})
 }
 
 impl<
@@ -173,10 +238,7 @@ impl<
 		who: &Location,
 		context: Option<&XcmContext>,
 	) -> Result<(), (AssetsInHolding, XcmError)> {
-		if let Err(error) = Self::note_in_holding(&what) {
-			return Err((what, error));
-		}
-		Inner::deposit_asset(what, who, context)
+		Self::note_and_deposit(what, |what| Inner::deposit_asset(what, who, context))
 	}
 
 	fn deposit_asset_with_surplus(
@@ -184,10 +246,7 @@ impl<
 		who: &Location,
 		context: Option<&XcmContext>,
 	) -> Result<Weight, (AssetsInHolding, XcmError)> {
-		if let Err(error) = Self::note_in_holding(&what) {
-			return Err((what, error));
-		}
-		Inner::deposit_asset_with_surplus(what, who, context)
+		Self::note_and_deposit(what, |what| Inner::deposit_asset_with_surplus(what, who, context))
 	}
 
 	fn withdraw_asset(
@@ -195,8 +254,7 @@ impl<
 		who: &Location,
 		maybe_context: Option<&XcmContext>,
 	) -> Result<AssetsInHolding, XcmError> {
-		Self::note_out(what, who)?;
-		Inner::withdraw_asset(what, who, maybe_context)
+		Self::take_and_note(what, who, || Inner::withdraw_asset(what, who, maybe_context))
 	}
 
 	fn withdraw_asset_with_surplus(
@@ -204,8 +262,9 @@ impl<
 		who: &Location,
 		maybe_context: Option<&XcmContext>,
 	) -> Result<(AssetsInHolding, Weight), XcmError> {
-		Self::note_out(what, who)?;
-		Inner::withdraw_asset_with_surplus(what, who, maybe_context)
+		Self::take_and_note(what, who, || {
+			Inner::withdraw_asset_with_surplus(what, who, maybe_context)
+		})
 	}
 
 	fn internal_transfer_asset(
@@ -214,9 +273,9 @@ impl<
 		to: &Location,
 		context: &XcmContext,
 	) -> Result<Asset, XcmError> {
-		Self::note_out(asset, from)?;
-		Self::note_in(asset)?;
-		Inner::internal_transfer_asset(asset, from, to, context)
+		Self::transfer_and_note(asset, from, || {
+			Inner::internal_transfer_asset(asset, from, to, context)
+		})
 	}
 
 	fn internal_transfer_asset_with_surplus(
@@ -225,9 +284,9 @@ impl<
 		to: &Location,
 		context: &XcmContext,
 	) -> Result<(Asset, Weight), XcmError> {
-		Self::note_out(asset, from)?;
-		Self::note_in(asset)?;
-		Inner::internal_transfer_asset_with_surplus(asset, from, to, context)
+		Self::transfer_and_note(asset, from, || {
+			Inner::internal_transfer_asset_with_surplus(asset, from, to, context)
+		})
 	}
 
 	fn transfer_asset(
@@ -236,9 +295,7 @@ impl<
 		to: &Location,
 		context: &XcmContext,
 	) -> Result<Asset, XcmError> {
-		Self::note_out(asset, from)?;
-		Self::note_in(asset)?;
-		Inner::transfer_asset(asset, from, to, context)
+		Self::transfer_and_note(asset, from, || Inner::transfer_asset(asset, from, to, context))
 	}
 
 	fn transfer_asset_with_surplus(
@@ -247,9 +304,9 @@ impl<
 		to: &Location,
 		context: &XcmContext,
 	) -> Result<(Asset, Weight), XcmError> {
-		Self::note_out(asset, from)?;
-		Self::note_in(asset)?;
-		Inner::transfer_asset_with_surplus(asset, from, to, context)
+		Self::transfer_and_note(asset, from, || {
+			Inner::transfer_asset_with_surplus(asset, from, to, context)
+		})
 	}
 
 	fn mint_asset(what: &Asset, context: &XcmContext) -> Result<AssetsInHolding, XcmError> {
