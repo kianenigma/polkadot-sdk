@@ -36,8 +36,8 @@ use sp_runtime::{
 ///
 /// - **Bursts:** at most `cap` can go through at once, in one block or in a run of blocks, from an
 ///   empty window.
-/// - **Any period:** over any `t` blocks, at most `cap * (1 + t / window)` goes through. So at
-///   most twice `cap` in any `window` blocks: a full burst, then `cap` more as it empties.
+/// - **Any period:** over any `t` blocks, at most `cap * (1 + t / window)` goes through. So at most
+///   twice `cap` in any `window` blocks: a full burst, then `cap` more as it empties.
 /// - **Rate:** over a long period, at most `cap` per `window` blocks on average.
 ///
 /// What it does not guarantee: at most `cap` in every span of `window` blocks, as a sliding
