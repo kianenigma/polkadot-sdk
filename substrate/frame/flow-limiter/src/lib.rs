@@ -259,27 +259,25 @@ pub mod pallet {
 		) -> DispatchResult {
 			T::AdminOrigin::ensure_origin(origin)?;
 
-			match &limit {
-				Some(limit) => {
-					ensure!(!limit.windows.is_empty(), Error::<T>::NoWindows);
-					ensure!(
-						limit.windows.iter().all(|w| !w.window.is_zero()),
-						Error::<T>::ZeroWindow
-					);
-					let now = T::BlockNumberProvider::current_block_number();
-					let state = match Lanes::<T>::get(&*lane) {
-						Some(mut state) => {
-							state.set_limit(now, limit.clone());
-							state
-						},
-						None => LaneState::new(limit.clone(), now),
-					};
-					Lanes::<T>::insert(&*lane, state);
-				},
-				None => Lanes::<T>::remove(&*lane),
-			}
+			let Some(limit) = limit else {
+				Lanes::<T>::remove(&*lane);
+				Self::deposit_event(Event::LimitSet { lane: *lane, limit: None });
+				return Ok(());
+			};
 
-			Self::deposit_event(Event::LimitSet { lane: *lane, limit });
+			ensure!(!limit.windows.is_empty(), Error::<T>::NoWindows);
+			ensure!(limit.windows.iter().all(|w| !w.window.is_zero()), Error::<T>::ZeroWindow);
+			let now = T::BlockNumberProvider::current_block_number();
+			let state = match Lanes::<T>::get(&*lane) {
+				Some(mut state) => {
+					state.set_limit(now, limit.clone());
+					state
+				},
+				None => LaneState::new(limit.clone(), now),
+			};
+			Lanes::<T>::insert(&*lane, state);
+
+			Self::deposit_event(Event::LimitSet { lane: *lane, limit: Some(limit) });
 			Ok(())
 		}
 
