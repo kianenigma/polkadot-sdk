@@ -268,14 +268,14 @@ pub mod pallet {
 			ensure!(!limit.windows.is_empty(), Error::<T>::NoWindows);
 			ensure!(limit.windows.iter().all(|w| !w.window.is_zero()), Error::<T>::ZeroWindow);
 			let now = T::BlockNumberProvider::current_block_number();
-			let state = match Lanes::<T>::get(&*lane) {
-				Some(mut state) => {
-					state.set_limit(now, limit.clone());
-					state
+			let new_lane_state = match Lanes::<T>::get(&*lane) {
+				Some(mut lane_state) => {
+					lane_state.set_limit(now, limit.clone());
+					lane_state
 				},
 				None => LaneState::new(limit.clone(), now),
 			};
-			Lanes::<T>::insert(&*lane, state);
+			Lanes::<T>::insert(&*lane, new_lane_state);
 
 			Self::deposit_event(Event::LimitSet { lane: *lane, limit: Some(limit) });
 			Ok(())
