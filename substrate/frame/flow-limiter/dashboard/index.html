@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Flow limits</title>
+		<link rel="stylesheet" href="./src/style.css" />
+	</head>
+	<body>
+		<header>
+			<h1>Flow limits</h1>
+			<form id="connect">
+				<label for="endpoint">Node</label>
+				<input id="endpoint" type="text" spellcheck="false" autocomplete="off" />
+				<button>Connect</button>
+			</form>
+		</header>
+		<main>
+			<p id="status" role="status"></p>
+			<section id="lanes" aria-label="Lanes"></section>
+			<p id="parked"></p>
+			<section id="activity" hidden>
+				<h2>Activity since this page was opened</h2>
+				<table>
+					<thead>
+						<tr>
+							<th scope="col">Block</th>
+							<th scope="col">What happened</th>
+							<th scope="col">Where</th>
+						</tr>
+					</thead>
+					<tbody></tbody>
+				</table>
+			</section>
+		</main>
+		<div id="tooltip" hidden></div>
+		<script type="module" src="./src/main.ts"></script>
+	</body>
+</html>

@@ -1,0 +1,15 @@
+{
+  "name": "flow-limiter-dashboard",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun index.html",
+    "build": "bun build index.html --outdir dist --minify"
+  },
+  "dependencies": {
+    "polkadot-api": "^3.3.2"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2"
+  }
+}
