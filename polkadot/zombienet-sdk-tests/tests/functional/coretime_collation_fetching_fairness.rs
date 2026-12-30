@@ -13,7 +13,7 @@ use crate::utils::{
 use anyhow::anyhow;
 use cumulus_zombienet_sdk_helpers::{
 	assert_para_throughput, submit_extrinsic_and_wait_for_finalization_success_with_timeout,
-	wait_for_nth_session_change,
+	wait_for_nth_session_change, WarmUpBlock,
 };
 use polkadot_primitives::Id as ParaId;
 use serde_json::json;
@@ -120,6 +120,7 @@ async fn coretime_collation_fetching_fairness_test() -> Result<(), anyhow::Error
 	assert_para_throughput(
 		&relay_client,
 		12,
+		WarmUpBlock::Count,
 		[(ParaId::from(2000), 6..10), (ParaId::from(2001), 2..5)],
 		[],
 	)

@@ -19,7 +19,7 @@ use crate::utils::initialize_network;
 use anyhow::anyhow;
 use cumulus_test_runtime::test_pallet::{HRMP_RECIPIENT_HIGH, HRMP_RECIPIENT_LOW};
 use cumulus_zombienet_sdk_helpers::{
-	assert_finality_lag, assert_para_throughput, assign_cores, open_hrmp_channel,
+	assert_finality_lag, assert_para_throughput, assign_cores, open_hrmp_channel, WarmUpBlock,
 };
 use polkadot_primitives::Id as ParaId;
 use serde_json::json;
@@ -63,6 +63,7 @@ async fn block_bundling_basic() -> Result<(), anyhow::Error> {
 	assert_para_throughput(
 		&relay_client,
 		6,
+		WarmUpBlock::Count,
 		[(ParaId::from(PARA_ID), 4..7)],
 		[(ParaId::from(PARA_ID), (para_client.clone(), 44..73))],
 	)
@@ -75,6 +76,7 @@ async fn block_bundling_basic() -> Result<(), anyhow::Error> {
 	assert_para_throughput(
 		&relay_client,
 		6,
+		WarmUpBlock::Count,
 		[(ParaId::from(PARA_ID), 12..19)],
 		[(ParaId::from(PARA_ID), (para_client.clone(), 44..73))],
 	)
@@ -86,6 +88,7 @@ async fn block_bundling_basic() -> Result<(), anyhow::Error> {
 	assert_para_throughput(
 		&relay_client,
 		6,
+		WarmUpBlock::Count,
 		[(ParaId::from(PARA_ID), 24..37)],
 		[(ParaId::from(PARA_ID), (para_client.clone(), 44..73))],
 	)

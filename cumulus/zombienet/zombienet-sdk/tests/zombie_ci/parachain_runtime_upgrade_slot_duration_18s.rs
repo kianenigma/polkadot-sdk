@@ -11,7 +11,7 @@ use anyhow::anyhow;
 use cumulus_test_runtime::slot_duration_18s::WASM_BINARY as WASM_WITH_SLOT_DURATION_18S;
 use cumulus_zombienet_sdk_helpers::{
 	assert_blocks_are_being_finalized, assert_para_throughput, submit_sudo_runtime_upgrade,
-	wait_for_pvf_prepare, wait_for_runtime_upgrade,
+	wait_for_pvf_prepare, wait_for_runtime_upgrade, WarmUpBlock,
 };
 use futures::StreamExt;
 use polkadot_primitives::Id as ParaId;
@@ -81,7 +81,14 @@ async fn parachain_runtime_upgrade_slot_duration_18s() -> Result<(), anyhow::Err
 	// Wait for post-upgrade PVF preparation to complete.
 	wait_for_pvf_prepare(&network, 2).await?;
 
-	assert_para_throughput(&relay_client, 15, [(ParaId::from(PARA_ID), 10..30)], []).await?;
+	assert_para_throughput(
+		&relay_client,
+		15,
+		WarmUpBlock::Count,
+		[(ParaId::from(PARA_ID), 10..30)],
+		[],
+	)
+	.await?;
 
 	log::info!("Checking that relay chain is finalizing blocks...");
 	assert_blocks_are_being_finalized(&relay_client).await?;

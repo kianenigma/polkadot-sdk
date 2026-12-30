@@ -9,7 +9,7 @@ use cumulus_test_runtime::{
 };
 use cumulus_zombienet_sdk_helpers::{
 	assert_para_throughput, assign_cores, submit_sudo_runtime_upgrade, wait_for_pvf_prepare,
-	wait_for_runtime_upgrade,
+	wait_for_runtime_upgrade, WarmUpBlock,
 };
 use polkadot_primitives::Id as ParaId;
 use rstest::rstest;
@@ -51,10 +51,24 @@ async fn elastic_scaling_upgrade_to_3_cores(
 
 	if async_backing {
 		log::info!("Ensuring parachain makes progress making 6s blocks");
-		assert_para_throughput(&alice_client, 20, [(ParaId::from(PARA_ID), 19..21)], []).await?;
+		assert_para_throughput(
+			&alice_client,
+			20,
+			WarmUpBlock::Count,
+			[(ParaId::from(PARA_ID), 19..21)],
+			[],
+		)
+		.await?;
 	} else {
 		log::info!("Ensuring parachain makes progress making 12s blocks");
-		assert_para_throughput(&alice_client, 20, [(ParaId::from(PARA_ID), 9..12)], []).await?;
+		assert_para_throughput(
+			&alice_client,
+			20,
+			WarmUpBlock::Count,
+			[(ParaId::from(PARA_ID), 9..12)],
+			[],
+		)
+		.await?;
 	}
 
 	assign_cores(&alice_client, PARA_ID, vec![1, 2]).await?;
@@ -91,7 +105,14 @@ async fn elastic_scaling_upgrade_to_3_cores(
 	log::info!("Ensure elastic scaling works, 3 blocks should be produced in each 6s slot");
 	// Wait for post-upgrade PVF preparation to complete.
 	wait_for_pvf_prepare(&network, 2).await?;
-	assert_para_throughput(&alice_client, 20, [(ParaId::from(PARA_ID), 50..61)], []).await?;
+	assert_para_throughput(
+		&alice_client,
+		20,
+		WarmUpBlock::Count,
+		[(ParaId::from(PARA_ID), 50..61)],
+		[],
+	)
+	.await?;
 
 	Ok(())
 }

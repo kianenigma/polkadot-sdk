@@ -10,7 +10,9 @@
 //! loose throughput band, not a gate on any single mechanism.
 
 use anyhow::anyhow;
-use cumulus_zombienet_sdk_helpers::{assert_finality_lag, assert_para_throughput, assign_cores};
+use cumulus_zombienet_sdk_helpers::{
+	assert_finality_lag, assert_para_throughput, assign_cores, WarmUpBlock,
+};
 use polkadot_primitives::Id as ParaId;
 use rstest::rstest;
 use serde_json::json;
@@ -107,7 +109,14 @@ async fn v4_parachain_throughput(
 	assign_cores(&relay_client, 2900, vec![0, 1]).await?;
 	log::info!("Para 2900 elastic-scaled to 2 cores (V3 descriptors, resubmission on)");
 
-	assert_para_throughput(&relay_client, 100, [(ParaId::from(2900), 255..300)], []).await?;
+	assert_para_throughput(
+		&relay_client,
+		100,
+		WarmUpBlock::Count,
+		[(ParaId::from(2900), 255..300)],
+		[],
+	)
+	.await?;
 
 	let collator_client: OnlineClient<PolkadotConfig> = collator_node.wait_client().await?;
 	assert_finality_lag(&collator_client, 30).await?;

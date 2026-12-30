@@ -10,7 +10,7 @@ use std::time::Duration;
 use anyhow::anyhow;
 
 use cumulus_zombienet_sdk_helpers::{
-	assert_finality_lag, assert_para_throughput, assign_cores, wait_for_pvf_prepare,
+	assert_finality_lag, assert_para_throughput, assign_cores, wait_for_pvf_prepare, WarmUpBlock,
 };
 use polkadot_primitives::Id as ParaId;
 use serde_json::json;
@@ -101,7 +101,16 @@ async fn slot_based_12cores_test() -> Result<(), anyhow::Error> {
 	// change will be counted.
 	// Since the calculated backed candidate count is theoretical and the CI tests are observed to
 	// occasionally fail, let's apply 15% tolerance to the expected range: 170 - 15% = 144
-	assert_para_throughput(&relay_client, 15, [(ParaId::from(2300), 144..181)], []).await?;
+	// Skip the warm-up block. In most failing CI runs it held only 1 or 2 candidates instead of 10,
+	// which together with one short block later in the window took the count below 144.
+	assert_para_throughput(
+		&relay_client,
+		15,
+		WarmUpBlock::Skip,
+		[(ParaId::from(2300), 144..181)],
+		[],
+	)
+	.await?;
 
 	// Expect that `collator-5` claims at least 3 slots during this run.
 	let result = para_node

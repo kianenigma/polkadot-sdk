@@ -11,7 +11,7 @@
 //! - classic validators negotiate collation V3 and receive classic *collation* advertisements.
 
 use anyhow::anyhow;
-use cumulus_zombienet_sdk_helpers::assert_para_throughput;
+use cumulus_zombienet_sdk_helpers::{assert_para_throughput, WarmUpBlock};
 use polkadot_primitives::Id as ParaId;
 use serde_json::json;
 use std::time::Duration;
@@ -93,7 +93,14 @@ async fn collation_protocol_version_negotiation() -> Result<(), anyhow::Error> {
 		network.get_node("validator-exp-0")?.wait_client().await?;
 
 	// Sanity: the para keeps making progress with the mixed validator set.
-	assert_para_throughput(&relay_client, 10, [(ParaId::from(2000), 8..11)], []).await?;
+	assert_para_throughput(
+		&relay_client,
+		10,
+		WarmUpBlock::Count,
+		[(ParaId::from(2000), 8..11)],
+		[],
+	)
+	.await?;
 
 	let opts = LogLineCountOptions::new(|n| n >= 1, Duration::from_secs(30), false);
 	let absence_opts = LogLineCountOptions::new(|n| n == 0, Duration::from_secs(10), true);

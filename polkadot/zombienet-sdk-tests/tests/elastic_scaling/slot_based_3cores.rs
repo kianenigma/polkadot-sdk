@@ -8,7 +8,7 @@ use crate::utils::maybe_enable_legacy_collator_protocol;
 use anyhow::anyhow;
 
 use cumulus_zombienet_sdk_helpers::{
-	assert_finality_lag, assert_para_throughput, assign_cores, wait_for_pvf_prepare,
+	assert_finality_lag, assert_para_throughput, assign_cores, wait_for_pvf_prepare, WarmUpBlock,
 };
 use polkadot_primitives::Id as ParaId;
 use serde_json::json;
@@ -111,6 +111,7 @@ async fn slot_based_3cores_test() -> Result<(), anyhow::Error> {
 	assert_para_throughput(
 		&relay_client,
 		15,
+		WarmUpBlock::Count,
 		[(ParaId::from(2100), 40..46), (ParaId::from(2200), 40..46)],
 		[],
 	)

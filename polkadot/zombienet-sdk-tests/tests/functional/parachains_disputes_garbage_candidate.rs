@@ -11,7 +11,7 @@ use crate::utils::{
 	maybe_enable_legacy_collator_protocol, COL_IMAGE_ENV, INTEGRATION_IMAGE_ENV, MALUS_IMAGE_ENV,
 };
 use anyhow::anyhow;
-use cumulus_zombienet_sdk_helpers::assert_para_throughput;
+use cumulus_zombienet_sdk_helpers::{assert_para_throughput, WarmUpBlock};
 use polkadot_primitives::Id as ParaId;
 use serde_json::json;
 use std::{ops::Range, time::Duration};
@@ -47,7 +47,7 @@ async fn parachains_disputes_garbage_candidate_test() -> Result<(), anyhow::Erro
 	// Check that all parachains produce at least 2 blocks within 1 session and 9 blocks (RC)
 	log::info!("Checking parachain block production (all paras registered at genesis)");
 	let para_throughput: [(ParaId, Range<u32>); 3] = PARAS.map(|id| (ParaId::from(id), 2..10));
-	assert_para_throughput(&relay_client, 9, para_throughput, []).await?;
+	assert_para_throughput(&relay_client, 9, WarmUpBlock::Count, para_throughput, []).await?;
 	log::info!("All parachains producing blocks");
 
 	log::info!("Check there is an offence report after dispute conclusion.");

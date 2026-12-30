@@ -3,7 +3,7 @@
 
 use anyhow::anyhow;
 
-use cumulus_zombienet_sdk_helpers::{assert_finality_lag, assert_para_throughput};
+use cumulus_zombienet_sdk_helpers::{assert_finality_lag, assert_para_throughput, WarmUpBlock};
 use polkadot_primitives::Id as ParaId;
 use serde_json::json;
 use zombienet_sdk::{
@@ -99,6 +99,7 @@ async fn approved_peer_mixed_collators_test() -> Result<(), anyhow::Error> {
 	assert_para_throughput(
 		&relay_client,
 		20,
+		WarmUpBlock::Count,
 		[
 			(ParaId::from(PRE_APPROVED_UMP_SIGNAL_PARA_ID), 19..21),
 			(ParaId::from(V1_PARA_ID), 19..21),

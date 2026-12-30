@@ -19,7 +19,7 @@ use crate::utils::initialize_network;
 use anyhow::anyhow;
 use cumulus_zombienet_sdk_helpers::{
 	assert_full_collator_mesh, assert_para_throughput, assign_cores, wait_for_first_session_change,
-	wait_for_pvf_prepare,
+	wait_for_pvf_prepare, WarmUpBlock,
 };
 use polkadot_primitives::Id as ParaId;
 use serde_json::json;
@@ -136,7 +136,14 @@ async fn elastic_scaling_asset_hub_westend() -> Result<(), anyhow::Error> {
 	// Wait for PVF preparation to complete.
 	wait_for_pvf_prepare(&network, 1).await?;
 
-	assert_para_throughput(&relay_client, 10, [(ParaId::from(PARA_ID), 8..11)], []).await?;
+	assert_para_throughput(
+		&relay_client,
+		10,
+		WarmUpBlock::Count,
+		[(ParaId::from(PARA_ID), 8..11)],
+		[],
+	)
+	.await?;
 
 	log::info!("Asserting full collator-to-collator mesh");
 	assert_full_collator_mesh(
@@ -152,7 +159,14 @@ async fn elastic_scaling_asset_hub_westend() -> Result<(), anyhow::Error> {
 
 	log::info!("Ensure elastic scaling works, 3 blocks should be produced in each 6s slot");
 
-	assert_para_throughput(&relay_client, 20, [(ParaId::from(PARA_ID), 50..61)], []).await?;
+	assert_para_throughput(
+		&relay_client,
+		20,
+		WarmUpBlock::Count,
+		[(ParaId::from(PARA_ID), 50..61)],
+		[],
+	)
+	.await?;
 
 	log::info!("Test finished successfully.");
 

@@ -10,6 +10,7 @@
 use anyhow::anyhow;
 use cumulus_zombienet_sdk_helpers::{
 	assert_finality_lag, assert_para_throughput_with, assign_cores, wait_for_pvf_prepare,
+	WarmUpBlock,
 };
 use polkadot_primitives::{CandidateDescriptorVersion, Id as ParaId};
 use rstest::rstest;
@@ -151,6 +152,7 @@ async fn scheduling_v2_and_v3_collator_with_v3_validators(
 	assert_para_throughput_with(
 		&relay_client,
 		relay_blocks_count,
+		WarmUpBlock::Count,
 		HashMap::from([
 			(para_v2, relay_blocks_count * 9 / 10..relay_blocks_count + 1),
 			(para_v3, expected_throughput_v3),

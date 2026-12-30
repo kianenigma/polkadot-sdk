@@ -6,7 +6,7 @@ use anyhow::anyhow;
 use cumulus_test_runtime::spec_version_incremented::WASM_BINARY as WASM_RUNTIME_UPGRADE;
 use cumulus_zombienet_sdk_helpers::{
 	assert_para_throughput, submit_sudo_runtime_upgrade, wait_for_pvf_prepare,
-	wait_for_runtime_upgrade,
+	wait_for_runtime_upgrade, WarmUpBlock,
 };
 use polkadot_primitives::{Id as ParaId, MAX_CODE_SIZE};
 use serde_json::json;
@@ -81,7 +81,14 @@ async fn runtime_upgrade() -> Result<(), anyhow::Error> {
 
 	wait_for_pvf_prepare(&network, 1).await?;
 	log::info!("Measuring parachain throughput before runtime upgrade...");
-	assert_para_throughput(&relay_client, 15, [(ParaId::from(PARA_ID), 14..17)], []).await?;
+	assert_para_throughput(
+		&relay_client,
+		15,
+		WarmUpBlock::Count,
+		[(ParaId::from(PARA_ID), 14..17)],
+		[],
+	)
+	.await?;
 
 	// IMPORTANT: `MAX_CODE_SIZE` + overhead must always stay strictly below the
 	// `AttestedCandidateV2` request/response transport cap defined in
@@ -108,7 +115,14 @@ async fn runtime_upgrade() -> Result<(), anyhow::Error> {
 	// This should already happened due to PVF pre-check, but we do it for sanity.
 	wait_for_pvf_prepare(&network, 2).await?;
 	log::info!("Measuring parachain throughput after runtime upgrade...");
-	assert_para_throughput(&relay_client, 15, [(ParaId::from(PARA_ID), 14..17)], []).await?;
+	assert_para_throughput(
+		&relay_client,
+		15,
+		WarmUpBlock::Count,
+		[(ParaId::from(PARA_ID), 14..17)],
+		[],
+	)
+	.await?;
 
 	let spec_version_from_charlie =
 		dave_client.backend().current_runtime_version().await?.spec_version;

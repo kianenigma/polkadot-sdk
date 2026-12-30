@@ -14,7 +14,7 @@ use crate::utils::{
 	DATA_RECOVERY_FROM_SYSTEMATIC_CHUNKS_NOT_POSSIBLE_PATTERN, INTEGRATION_IMAGE_ENV,
 };
 use anyhow::anyhow;
-use cumulus_zombienet_sdk_helpers::assert_para_throughput;
+use cumulus_zombienet_sdk_helpers::{assert_para_throughput, WarmUpBlock};
 use polkadot_primitives::Id as ParaId;
 use serde_json::json;
 use std::{ops::Range, time::Duration};
@@ -47,7 +47,7 @@ async fn systematic_chunk_recovery_test() -> Result<(), anyhow::Error> {
 	// Check that all parachains produce at least 5 blocks within 1 session and 5 blocks (RC)
 	log::info!("Checking parachain block production (all paras registered at genesis)");
 	let para_throughput: [(ParaId, Range<u32>); 2] = PARAS.map(|id| (ParaId::from(id), 2..6));
-	assert_para_throughput(&alice_client, 5, para_throughput, []).await?;
+	assert_para_throughput(&alice_client, 5, WarmUpBlock::Count, para_throughput, []).await?;
 	log::info!("All parachains producing blocks");
 
 	// remove alice  and use the others validators for the rest of the checks.
