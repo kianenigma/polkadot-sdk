@@ -28,18 +28,18 @@
 //!
 //! Not seen:
 //!
-//! - calls dispatched by `Transact`, which move value through their own pallets and are limited by
-//!   those pallets' lanes;
+//! - calls dispatched by `Transact`. They move value through their own pallets, and are only
+//!   limited where those have lanes. In particular, a chain that can dispatch calls as its own
+//!   account here can move its reserves with an ordinary transfer, which is not noted on the
+//!   reserve release lane. Not handled yet;
 //! - what `ExchangeAsset` buys. The asset exchanger takes it out of a pool's account straight into
 //!   the message's holding, without the transactor, so it is never noted on the withdraw lane, and
 //!   can leave by a teleport, which is not noted either. Not handled yet.
 //!
-//! A message from another chain that goes over a limit is not failed, since the sending chain has
-//! already burned its side and the funds would be stranded. [`ParkOnFlowLimit`] has the queue roll
-//! back the whole message and keep it as overweight. The queue knows nothing about limits, and does
-//! not run it again when there is room. Someone has to do that by hand, which anyone can. If there
-//! is still no room it fails, and the message stays. A local execution over a limit fails, and the
-//! extrinsic with it.
+//! The executor turns a refusal into an ordinary failure of the message. For a message from another
+//! chain that would strand the funds, since the sending chain has already burned its side. So the
+//! runtime should wrap its message processor in one that keeps refused messages, if its limiter
+//! has one. A local execution over a limit fails, and the extrinsic with it.
 //!
 //! ## Where it sits
 //!
@@ -54,7 +54,8 @@
 //!         |                                         |
 //!         | process_message                         |
 //!         v                                         |
-//!   ParkOnFlowLimit                                 |
+//!   wrapper that keeps                              |
+//!   refused messages                                |
 //!         |                                         |
 //!         v                                         |
 //!   ProcessXcmMessage                               |
@@ -74,8 +75,8 @@
 //! When a note is refused, the transactor returns an error, the instruction fails, and the program
 //! stops there. What follows depends on who ran it:
 //!
-//! - **The message queue:** [`ParkOnFlowLimit`] sees that a limit was the reason, and tells the
-//!   queue to keep the message.
+//! - **The message queue:** the wrapper around `ProcessXcmMessage` sees that a limit was the
+//!   reason, rolls back the message and keeps it. It comes with the limiter.
 //! - **`pallet-xcm`:** the call returns an error, and the extrinsic is rolled back. The message
 //!   queue has no part in this, and nothing is kept.
 //!
@@ -83,7 +84,7 @@
 //!
 //! - **A message from another chain:** the relay chain, a sibling, or a bridge. The queue runs it.
 //! - **`execute_overweight` of the message queue:** anyone can use it to run a message that the
-//!   queue kept.
+//!   queue set aside for its weight.
 //! - **`execute` of `pallet-xcm`:** an account runs any program it likes. Contracts can do the same
 //!   through the precompile.
 //! - **The other calls of `pallet-xcm` that move assets:** all kinds of transfers and teleports,
@@ -97,18 +98,18 @@
 //! move and its note one storage transaction, so either both happen or neither:
 //!
 //! - **Out of an account, and transfers:** the move comes first. A message that asks for more than
-//!   the account has then fails as usual, instead of being parked for a limit it never reached.
+//!   the account has then fails as usual, and never reaches the limit.
 //! - **Into an account:** the note comes first, since a refusal has to give the assets back to the
 //!   message's holding, and a deposit consumes them. If the deposit then fails, its note is rolled
-//!   back. The executor tries failed deposits a second time, which would otherwise count twice.
+//!   back. The executor tries failed deposits a second time, which would otherwise count twice. So
+//!   a full lane also refuses a deposit that would have failed anyway, such as one below the
+//!   minimum balance.
 //!
 //! What is rolled back beyond a single move depends on the context:
 //!
 //! - Within a message, the executor must run instructions through a real
 //!   `Config::TransactionalProcessor` such as [`crate::FrameTransactionalProcessor`]. With `()`, an
 //!   instruction that moves several assets and fails on a later one keeps the earlier ones.
-//! - A parked message relies on the message queue rolling back everything it did. The queue runs
-//!   each message in a storage transaction and rolls it back on an error.
 //! - A local `pallet-xcm` execution fails the extrinsic if the message is incomplete, which rolls
 //!   back the whole call.
 //!
@@ -118,26 +119,13 @@
 use core::marker::PhantomData;
 use frame_support::{
 	storage::{transactional::with_transaction_opaque_err, TransactionOutcome},
-	traits::{Contains, FlowLimit, ProcessMessage, ProcessMessageError},
+	traits::{Contains, FlowLimit},
 };
-use sp_weights::{Weight, WeightMeter};
+use sp_weights::Weight;
 use xcm::prelude::*;
 use xcm_executor::{traits::TransactAsset, AssetsInHolding};
 
 const LOG_TARGET: &str = "xcm::flow-limit";
-
-// Set by `FlowLimitedTransactor` when it refuses an asset, read by `ParkOnFlowLimit`.
-//
-// The processor cannot tell from the outcome why a message failed: the executor turns the refusal
-// into an ordinary `Incomplete` outcome, and `ProcessXcmMessage` reports any `Incomplete` as
-// `Ok(false)`. Storage would not do either, since the executor rolls back the failed instruction,
-// a flag in storage included. An `environmental!` value is plain memory, scoped to one call of
-// `ParkOnFlowLimit::process_message`, so it survives the rollback and cannot leak into the next
-// message.
-//
-// A local execution does not go through the message queue, so nothing is set there. It does not
-// need it: the extrinsic fails.
-environmental::environmental!(limit_reached: bool);
 
 /// The lanes [`FlowLimitedTransactor`] notes, made by the runtime's lane type.
 ///
@@ -161,11 +149,20 @@ pub trait XcmFlowLane {
 /// - Any asset taken out of the account of a location in `ReserveHolders` is also noted on
 ///   [`XcmFlowLane::reserve_release`]. `ReserveHolders` should contain the locations whose accounts
 ///   hold the reserves of other chains, and not the accounts of users.
+/// - What is put into the accounts of `UnlimitedReceivers` is not noted. It must contain every
+///   account that XCM pays into without handling a failure, because a refusal would burn the
+///   assets: the one that holds trapped assets, and the one that receives fees. Taking assets out
+///   of these accounts is noted as usual.
 ///
 /// Everything else passes through unchanged.
-pub struct FlowLimitedTransactor<Inner, Limiter, Lane, LimitedAssets, ReserveHolders>(
-	PhantomData<(Inner, Limiter, Lane, LimitedAssets, ReserveHolders)>,
-);
+pub struct FlowLimitedTransactor<
+	Inner,
+	Limiter,
+	Lane,
+	LimitedAssets,
+	ReserveHolders,
+	UnlimitedReceivers,
+>(PhantomData<(Inner, Limiter, Lane, LimitedAssets, ReserveHolders, UnlimitedReceivers)>);
 
 impl<
 		Inner,
@@ -173,12 +170,12 @@ impl<
 		Lane: XcmFlowLane,
 		LimitedAssets: Contains<AssetId>,
 		ReserveHolders: Contains<Location>,
-	> FlowLimitedTransactor<Inner, Limiter, Lane, LimitedAssets, ReserveHolders>
+		UnlimitedReceivers: Contains<Location>,
+	> FlowLimitedTransactor<Inner, Limiter, Lane, LimitedAssets, ReserveHolders, UnlimitedReceivers>
 {
 	fn note(lane: Lane, what: &Asset, amount: u128) -> XcmResult {
 		Limiter::note(lane, amount).map_err(|error| {
 			tracing::debug!(target: LOG_TARGET, ?what, ?error, "Flow limit reached");
-			limit_reached::with(|reached| *reached = true);
 			XcmError::FailedToTransactAsset("flow limit reached")
 		})
 	}
@@ -195,10 +192,10 @@ impl<
 		Ok(())
 	}
 
-	/// Note `what` entering an account.
-	fn note_in(what: &Asset) -> XcmResult {
+	/// Note `what` entering the account of `who`.
+	fn note_in(what: &Asset, who: &Location) -> XcmResult {
 		let Fungible(amount) = what.fun else { return Ok(()) };
-		if LimitedAssets::contains(&what.id) {
+		if LimitedAssets::contains(&what.id) && !UnlimitedReceivers::contains(who) {
 			Self::note(Lane::deposit(what.id.clone()), what, amount)?;
 		}
 		Ok(())
@@ -220,34 +217,37 @@ impl<
 		})?
 	}
 
-	/// Run `f`, then note that `what` left the account of `from` and entered another. All or
+	/// Run `f`, then note that `what` left the account of `from` and entered that of `to`. All or
 	/// nothing.
 	///
 	/// `f` must transfer exactly `what` between those accounts.
 	fn note_transfer_after<R>(
 		what: &Asset,
 		from: &Location,
+		to: &Location,
 		f: impl FnOnce() -> Result<R, XcmError>,
 	) -> Result<R, XcmError> {
 		Self::note_out_after(what, from, || {
 			let result = f()?;
-			Self::note_in(what)?;
+			Self::note_in(what, to)?;
 			Ok(result)
 		})
 	}
 
-	/// Note that `what` enters an account, then run `f`. Both or neither.
+	/// Note that `what` enters the account of `who`, then run `f`. Both or neither.
 	///
 	/// `f` must put what it is given into that account. Everything it did is rolled back if it
 	/// fails, so it must return all of `what` then. Transactors do, since they are given one asset
 	/// at a time.
 	fn note_in_before<R>(
 		mut what: AssetsInHolding,
+		who: &Location,
 		f: impl FnOnce(AssetsInHolding) -> Result<R, (AssetsInHolding, XcmError)>,
 	) -> Result<R, (AssetsInHolding, XcmError)> {
 		let result = transactional(|| {
 			let what = core::mem::replace(&mut what, AssetsInHolding::new());
-			let noted = what.fungible_assets_iter().try_for_each(|asset| Self::note_in(&asset));
+			let noted =
+				what.fungible_assets_iter().try_for_each(|asset| Self::note_in(&asset, who));
 			match noted {
 				Ok(()) => f(what),
 				Err(error) => Err((what, error)),
@@ -277,7 +277,9 @@ impl<
 		Lane: XcmFlowLane,
 		LimitedAssets: Contains<AssetId>,
 		ReserveHolders: Contains<Location>,
-	> TransactAsset for FlowLimitedTransactor<Inner, Limiter, Lane, LimitedAssets, ReserveHolders>
+		UnlimitedReceivers: Contains<Location>,
+	> TransactAsset
+	for FlowLimitedTransactor<Inner, Limiter, Lane, LimitedAssets, ReserveHolders, UnlimitedReceivers>
 {
 	// Every method calls the same one of `Inner`. The two variants, with and without surplus, are
 	// not interchangeable: a transactor may only implement one, as the one for ERC-20s does.
@@ -303,7 +305,7 @@ impl<
 		who: &Location,
 		context: Option<&XcmContext>,
 	) -> Result<(), (AssetsInHolding, XcmError)> {
-		Self::note_in_before(what, |what| Inner::deposit_asset(what, who, context))
+		Self::note_in_before(what, who, |what| Inner::deposit_asset(what, who, context))
 	}
 
 	fn deposit_asset_with_surplus(
@@ -311,7 +313,9 @@ impl<
 		who: &Location,
 		context: Option<&XcmContext>,
 	) -> Result<Weight, (AssetsInHolding, XcmError)> {
-		Self::note_in_before(what, |what| Inner::deposit_asset_with_surplus(what, who, context))
+		Self::note_in_before(what, who, |what| {
+			Inner::deposit_asset_with_surplus(what, who, context)
+		})
 	}
 
 	fn withdraw_asset(
@@ -338,7 +342,7 @@ impl<
 		to: &Location,
 		context: &XcmContext,
 	) -> Result<Asset, XcmError> {
-		Self::note_transfer_after(asset, from, || {
+		Self::note_transfer_after(asset, from, to, || {
 			Inner::internal_transfer_asset(asset, from, to, context)
 		})
 	}
@@ -349,7 +353,7 @@ impl<
 		to: &Location,
 		context: &XcmContext,
 	) -> Result<(Asset, Weight), XcmError> {
-		Self::note_transfer_after(asset, from, || {
+		Self::note_transfer_after(asset, from, to, || {
 			Inner::internal_transfer_asset_with_surplus(asset, from, to, context)
 		})
 	}
@@ -360,7 +364,9 @@ impl<
 		to: &Location,
 		context: &XcmContext,
 	) -> Result<Asset, XcmError> {
-		Self::note_transfer_after(asset, from, || Inner::transfer_asset(asset, from, to, context))
+		Self::note_transfer_after(asset, from, to, || {
+			Inner::transfer_asset(asset, from, to, context)
+		})
 	}
 
 	fn transfer_asset_with_surplus(
@@ -369,43 +375,12 @@ impl<
 		to: &Location,
 		context: &XcmContext,
 	) -> Result<(Asset, Weight), XcmError> {
-		Self::note_transfer_after(asset, from, || {
+		Self::note_transfer_after(asset, from, to, || {
 			Inner::transfer_asset_with_surplus(asset, from, to, context)
 		})
 	}
 
 	fn mint_asset(what: &Asset, context: &XcmContext) -> Result<AssetsInHolding, XcmError> {
 		Inner::mint_asset(what, context)
-	}
-}
-
-/// Wraps the message processor `Inner` and parks any message during which
-/// [`FlowLimitedTransactor`] refused an asset.
-///
-/// A parked message is reported as [`ProcessMessageError::Overweight`] with the maximum weight.
-/// The message queue then rolls back everything the message did, keeps it, and moves on to the
-/// next message. Anyone can execute the parked message later as an overweight message. If it goes
-/// over a limit again, that fails and the message stays in the queue.
-pub struct ParkOnFlowLimit<Inner>(PhantomData<Inner>);
-
-impl<Inner: ProcessMessage> ProcessMessage for ParkOnFlowLimit<Inner> {
-	type Origin = Inner::Origin;
-
-	fn process_message(
-		message: &[u8],
-		origin: Self::Origin,
-		meter: &mut WeightMeter,
-		id: &mut [u8; 32],
-	) -> Result<bool, ProcessMessageError> {
-		let mut reached = false;
-		let result = limit_reached::using(&mut reached, || {
-			Inner::process_message(message, origin, meter, id)
-		});
-
-		if reached {
-			tracing::debug!(target: LOG_TARGET, ?id, "Message parked, a flow limit was reached");
-			return Err(ProcessMessageError::Overweight(Weight::MAX));
-		}
-		result
 	}
 }
