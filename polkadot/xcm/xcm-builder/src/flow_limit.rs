@@ -26,9 +26,13 @@
 //! - what is released from the account of a holder of reserves, per asset and holder
 //!   ([`XcmFlowLane::reserve_release`]).
 //!
-//! Not seen: calls dispatched by `Transact`, which move value through their own pallets and are
-//! limited by those pallets' lanes, and swaps within a message's holding, which move nothing out of
-//! it.
+//! Not seen:
+//!
+//! - calls dispatched by `Transact`, which move value through their own pallets and are limited by
+//!   those pallets' lanes;
+//! - what `ExchangeAsset` buys. The asset exchanger takes it out of a pool's account straight into
+//!   the message's holding, without the transactor, so it is never noted on the withdraw lane, and
+//!   can leave by a teleport, which is not noted either. Not handled yet.
 //!
 //! A message from another chain that goes over a limit is not failed, since the sending chain has
 //! already burned its side and the funds would be stranded. [`ParkOnFlowLimit`] rolls the whole
