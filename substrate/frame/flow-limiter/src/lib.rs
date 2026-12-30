@@ -136,7 +136,7 @@
 //! Only the limited direction is counted. Value flowing the other way does not give capacity
 //! back.
 //!
-//! A lane without a limit is not limited and not tracked, and noting it logs a warning.
+//! A lane without a limit is not limited and not tracked.
 //! [`Config::AdminOrigin`] sets and removes limits with [`Pallet::set_limit`]. A cap of zero closes
 //! the lane.
 //!
@@ -301,12 +301,7 @@ pub mod pallet {
 	impl<T: Config> Pallet<T> {
 		/// Note that `amount` is about to flow through `lane`, see [`FlowLimit::note`].
 		pub fn do_note(lane: T::RuntimeFlowLane, amount: T::Balance) -> DispatchResult {
-			let Some(mut state) = Lanes::<T>::get(&lane) else {
-				// Whoever calls this expects the lane to be limited, so a missing limit is most
-				// likely a configuration mistake.
-				log::warn!(target: LOG_TARGET, "No limit set for lane {lane:?}, {amount:?} not limited");
-				return Ok(());
-			};
+			let Some(mut state) = Lanes::<T>::get(&lane) else { return Ok(()) };
 
 			let tripped = state
 				.try_note(T::BlockNumberProvider::current_block_number(), amount)
