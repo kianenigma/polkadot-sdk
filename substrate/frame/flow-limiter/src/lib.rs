@@ -28,7 +28,8 @@
 //! `construct_runtime` combines them into `RuntimeFlowLane`, in the same way hold reasons are
 //! combined into `RuntimeHoldReason`, and the runtime sets it as [`Config::RuntimeFlowLane`].
 //!
-//! A pallet opts in with an associated type and one line where the value moves:
+//! A pallet opts in with an associated type and one line at the end of the call that moves the
+//! value:
 //!
 //! ```ignore
 //! #[pallet::composite_enum]
@@ -39,7 +40,7 @@
 //! // In the pallet's `Config`:
 //! type FlowLimiter: FlowLimit<FlowLane<Self>, BalanceOf<Self>>;
 //!
-//! // In the call, before the value moves:
+//! // In the call, last, after every check and after the value has moved:
 //! T::FlowLimiter::note(FlowLane::Mint(asset.clone()), amount)?;
 //! ```
 //!
@@ -303,7 +304,7 @@ pub mod pallet {
 	}
 
 	impl<T: Config> Pallet<T> {
-		/// Note that `amount` is about to flow through `lane`, see [`FlowLimit::note`].
+		/// Note that `amount` flows through `lane`, see [`FlowLimit::note`].
 		pub fn do_note(lane: T::RuntimeFlowLane, amount: T::Balance) -> DispatchResult {
 			let Some(mut lane_state) = Lanes::<T>::get(&lane) else { return Ok(()) };
 

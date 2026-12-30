@@ -59,9 +59,8 @@ pub mod pallet_transfers {
 	impl<T: Config> Pallet<T> {
 		pub fn transfer(origin: OriginFor<T>, asset: AssetId, amount: Balance) -> DispatchResult {
 			ensure_signed(origin)?;
-			T::FlowLimiter::note(FlowLane::Transfer(asset), amount)?;
 			Transferred::<T>::mutate(asset, |total| *total += amount);
-			Ok(())
+			T::FlowLimiter::note(FlowLane::Transfer(asset), amount)
 		}
 	}
 }

@@ -22,17 +22,30 @@ use sp_runtime::DispatchResult;
 /// Limits how much value can flow through a lane per unit of time.
 ///
 /// A lane identifies one direction of one flow of value, such as "minting asset X" or "withdrawing
-/// from staking". The code that moves the value calls [`FlowLimit::note`] before doing so, and
-/// stops if it returns an error.
+/// from staking". The code that moves the value calls [`FlowLimit::note`], and fails if it returns
+/// an error.
 ///
 /// Amounts are in the units of whatever flows through the lane. An implementation must never
 /// convert between the units of different lanes.
 ///
-/// A successful note is written to storage. Call it in the same transactional context as the move
-/// it notes, so that if the move then fails, the note is rolled back with it. Otherwise value that
-/// never moved still uses up the limit.
+/// ## Call it last
+///
+/// [`FlowLimit::note`] must be the last thing that can fail: after every check, and after the value
+/// has moved. A refusal then always means that the limit is the only thing in the way, and never
+/// that the caller asked for something it could not do anyway, such as moving funds it does not
+/// have. An implementation may act on a refusal, for example by raising an alarm, and must be able
+/// to rely on this.
+///
+/// ## Call it in a transactional context
+///
+/// Since the value has already moved when a note is refused, the caller must return the error from
+/// a context that rolls back everything it did. The same goes for a successful note, which is
+/// written to storage, if anything around it fails. Dispatchable calls are such a context. Hooks
+/// and other code that runs outside of one need [`with_storage_layer`].
+///
+/// [`with_storage_layer`]: crate::storage::with_storage_layer
 pub trait FlowLimit<Lane, Amount> {
-	/// Note that `amount` is about to flow through `lane`.
+	/// Note that `amount` flows through `lane`. Call it last, see [`FlowLimit`].
 	///
 	/// Returns an error, and notes nothing, if this would take the lane over its limit. A lane
 	/// without a limit accepts any amount.
