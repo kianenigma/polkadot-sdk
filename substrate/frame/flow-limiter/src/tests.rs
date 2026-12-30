@@ -82,40 +82,61 @@ fn a_leaky_lane_refuses_what_does_not_fit_and_recovers() {
 	});
 }
 
-/// A pallet such as the PSM limits minting to 10k a day, 50k a week and 250k a month, with one
-/// lane and one `note`. Here a day is 10 blocks and the amounts are in thousands.
+/// The first block of `day`, with a day of 10 blocks and the limit set in block 1.
+fn day(day: u64) -> u64 {
+	1 + day * 10
+}
+
+/// A pallet such as the PSM limits minting to 10 a day and 35 a week, with one lane and one
+/// `note`.
 ///
-/// Each window recovers continuously, so "50 a week" is at most 50 at once, and 50 more every
-/// week as it comes back. Minting the daily maximum every day uses more than the week gives back,
-/// so after a few days the week, not the day, is what limits.
+/// Each window gives back capacity continuously: the day 1 per block, the week 35 per 70 blocks,
+/// so 5 a day. Using the daily maximum every day therefore fills the week on day 5. From then on
+/// only the 5 a day the week gives back can flow, even though the day has room for 10.
 #[test]
-fn daily_weekly_and_monthly_limits_in_one_lane() {
+fn daily_and_weekly_limits_in_one_lane() {
 	new_test_ext().execute_with(|| {
-		// Given
-		let windows = [(10, 10), (50, 70), (250, 300)];
+		// Given: 10 per 10 blocks (a day) and 35 per 70 blocks (a week).
+		let windows = [(10, 10), (35, 70)];
 		assert_ok!(FlowLimiter::set_limit(
 			RuntimeOrigin::root(),
 			lane(USD),
 			Some(limit(&windows, Mode::Leaky))
 		));
 
-		// When: the daily maximum is used up.
+		// Day 0: the day is used up at once, and refuses more.
 		assert_ok!(transfer(USD, 10));
-
-		// Then: the day refuses more, however much the week and month allow.
 		assert_noop!(transfer(USD, 1), Error::<Test>::LimitReached);
 
-		// When: the daily maximum is used up on each of the next 14 days.
-		for day in 1..15 {
-			roll_to(1 + 10 * day);
-			assert_ok!(transfer(USD, 10));
-		}
+		// Day 1: the day is used gradually.
+		roll_to(day(1));
+		assert_ok!(transfer(USD, 4));
+		roll_to(day(1) + 3);
+		assert_ok!(transfer(USD, 3));
+		roll_to(day(1) + 6);
+		assert_ok!(transfer(USD, 3));
 
-		// Then: on day 15 the day is empty, but the week has only 7 left.
-		roll_to(1 + 10 * 15);
-		assert_eq!(Transferred::<Test>::get(USD), 150);
+		// Days 2 to 5: the daily maximum each day.
+		roll_to(day(2));
+		assert_ok!(transfer(USD, 10));
+		roll_to(day(3));
+		assert_ok!(transfer(USD, 10));
+		roll_to(day(4));
+		assert_ok!(transfer(USD, 10));
+		roll_to(day(5));
+		assert_ok!(transfer(USD, 10));
+
+		// Day 5: 60 went through, and the week is full.
+		assert_eq!(Transferred::<Test>::get(USD), 60);
+		assert_noop!(transfer(USD, 1), Error::<Test>::LimitReached);
+
+		// Days 6 and 7: the day has room for 10, but the week only gave back 5.
+		roll_to(day(6));
 		assert_noop!(transfer(USD, 10), Error::<Test>::LimitReached);
-		assert_ok!(transfer(USD, 7));
+		assert_ok!(transfer(USD, 5));
+		roll_to(day(7));
+		assert_noop!(transfer(USD, 10), Error::<Test>::LimitReached);
+		assert_ok!(transfer(USD, 5));
 	});
 }
 
