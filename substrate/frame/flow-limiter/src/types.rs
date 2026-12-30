@@ -217,7 +217,15 @@ impl<Balance: AtLeast32BitUnsigned + Copy, BlockNumber: AtLeast32BitUnsigned + C
 	/// How much of [`Limit::cap`] is in use at `now`.
 	pub fn used(&self, now: BlockNumber) -> Balance {
 		let elapsed = now.saturating_sub(self.since);
-		// `None` is a result that does not fit in 128 bits, which is more than can be in use.
+		// What came back since `since`: `cap * elapsed / window`, rounded down so that it never
+		// gives back more than it should.
+		//
+		// `None` means the exact value does not fit in 128 bits. It is then more than any
+		// `Balance` can hold, so more than `noted`: everything noted has come back, and the window
+		// is empty. `Balance::max_value()` says exactly that, since `noted - back` saturates to
+		// zero, and does not let more through than an exact answer would. The same holds when the
+		// value fits in 128 bits but not in `Balance`, and `saturated_into` caps it. A zero
+		// `window` would also give `None`, but `LaneLimit::validate` rejects it.
 		let back = multiply_by_rational_with_rounding(
 			self.limit.cap.saturated_into(),
 			elapsed.saturated_into(),
