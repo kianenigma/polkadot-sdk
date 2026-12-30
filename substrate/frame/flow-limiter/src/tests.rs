@@ -17,8 +17,8 @@
 
 //! Tests of the pallet, through a pallet that limits its transfers with it.
 
-use crate::{mock::*, Error, Event, LaneLimit, Limit, Mode};
-use frame_support::{assert_noop, assert_ok, BoundedVec};
+use crate::{mock::*, Bucket, Error, Event, LaneLimit, LaneState, Lanes, Limit, Mode};
+use frame_support::{assert_noop, assert_ok, traits::ConstU32, BoundedVec};
 use pallet_transfers::{FlowLane, Transferred};
 use sp_runtime::{DispatchError, Perbill};
 
@@ -29,16 +29,98 @@ fn lane(asset: AssetId) -> Box<RuntimeFlowLane> {
 	Box::new(FlowLane::Transfer(asset).into())
 }
 
-fn limit(
-	windows: &[(Balance, u64)],
-	mode: Mode,
-) -> LaneLimit<Balance, u64, frame_support::traits::ConstU32<3>> {
+fn limit(windows: &[(Balance, u64)], mode: Mode) -> LaneLimit<Balance, u64, ConstU32<3>> {
 	let windows = windows.iter().map(|&(cap, window)| Limit { cap, window }).collect::<Vec<_>>();
 	LaneLimit { windows: BoundedVec::truncate_from(windows), mode }
 }
 
 fn transfer(asset: AssetId, amount: Balance) -> sp_runtime::DispatchResult {
 	Transfers::transfer(RuntimeOrigin::signed(1), asset, amount)
+}
+
+/// What the pallet stores for a lane.
+fn stored(asset: AssetId) -> LaneState<Balance, u64, ConstU32<3>> {
+	Lanes::<Test>::get(*lane(asset)).expect("the lane has a limit")
+}
+
+/// A window with `cap` per `window` blocks, `noted` since block `since`.
+fn bucket(cap: Balance, window: u64, noted: Balance, since: u64) -> Bucket<Balance, u64> {
+	Bucket { limit: Limit { cap, window }, noted, since }
+}
+
+fn lane_state(
+	buckets: Vec<Bucket<Balance, u64>>,
+	mode: Mode,
+	tripped: bool,
+) -> LaneState<Balance, u64, ConstU32<3>> {
+	LaneState { buckets: BoundedVec::truncate_from(buckets), mode, tripped }
+}
+
+/// Documents what the pallet stores, for a leaky and a breaker lane. The other tests check
+/// behaviour; this one shows the state behind it.
+///
+/// A window stores everything `noted` since block `since`, the block it was last found empty.
+/// What is in use at block `now` is `noted - cap * (now - since) / window`.
+#[test]
+fn flow_limiter_state() {
+	new_test_ext().execute_with(|| {
+		let breaker = Mode::Breaker { trip_at: Perbill::from_percent(80) };
+
+		// When: DOT gets a leaky limit of 100 per 10 blocks, USD a breaker limit of 10 per 10
+		// blocks and 35 per 70 blocks, in block 1.
+		assert_ok!(FlowLimiter::set_limit(
+			RuntimeOrigin::root(),
+			lane(DOT),
+			Some(limit(&[(100, 10)], Mode::Leaky))
+		));
+		assert_ok!(FlowLimiter::set_limit(
+			RuntimeOrigin::root(),
+			lane(USD),
+			Some(limit(&[(10, 10), (35, 70)], breaker))
+		));
+
+		// Then: both start empty.
+		assert_eq!(stored(DOT), lane_state(vec![bucket(100, 10, 0, 1)], Mode::Leaky, false));
+		assert_eq!(
+			stored(USD),
+			lane_state(vec![bucket(10, 10, 0, 1), bucket(35, 70, 0, 1)], breaker, false)
+		);
+
+		// When: 60 DOT in block 1, and 20 more in block 6.
+		assert_ok!(transfer(DOT, 60));
+		roll_to(6);
+		assert_ok!(transfer(DOT, 20));
+
+		// Then: 80 noted since block 1. In use in block 6: 80 - 100 * 5 / 10 = 30.
+		assert_eq!(stored(DOT), lane_state(vec![bucket(100, 10, 80, 1)], Mode::Leaky, false));
+		assert_eq!(stored(DOT).buckets[0].used(6), 30);
+
+		// When: 5 DOT in block 20, when the window has long been empty.
+		roll_to(20);
+		assert_ok!(transfer(DOT, 5));
+
+		// Then: it counts from block 20 again.
+		assert_eq!(stored(DOT), lane_state(vec![bucket(100, 10, 5, 20)], Mode::Leaky, false));
+
+		// When: 8 USD in block 20. The day window reaches 80% of its cap.
+		assert_ok!(transfer(USD, 8));
+
+		// Then: 8 noted in both windows, and the lane is tripped.
+		assert_eq!(
+			stored(USD),
+			lane_state(vec![bucket(10, 10, 8, 20), bucket(35, 70, 8, 20)], breaker, true)
+		);
+
+		// When: it is reset in block 30.
+		roll_to(30);
+		assert_ok!(FlowLimiter::reset(RuntimeOrigin::signed(RESETTER), lane(USD)));
+
+		// Then: both windows are empty from block 30, and it is no longer tripped.
+		assert_eq!(
+			stored(USD),
+			lane_state(vec![bucket(10, 10, 0, 30), bucket(35, 70, 0, 30)], breaker, false)
+		);
+	});
 }
 
 #[test]
