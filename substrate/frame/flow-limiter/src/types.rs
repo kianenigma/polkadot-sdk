@@ -106,6 +106,9 @@ pub enum Mode {
 /// For example, at most 10k a day, 50k a week and 150k a month is three windows of one lane.
 ///
 /// See [`Self::validate`] for which limits make sense.
+///
+/// This is only what is passed to [`crate::Pallet::set_limit`] and shown in its event. What is
+/// stored, and what the math works on, is [`LaneState`].
 #[derive(
 	Encode,
 	Decode,
