@@ -2511,8 +2511,6 @@ pub mod pallet {
 					Member::from(member_account.clone()),
 				));
 
-			T::FlowLimiter::note(FlowLane::Withdraw, balance_to_unbond)?;
-
 			// this can fail if the pool uses `DelegateStake` strategy and the member delegation
 			// is not claimed yet. See `Call::migrate_delegation()`.
 			T::StakeAdapter::member_withdraw(
@@ -2528,6 +2526,9 @@ pub mod pallet {
 				points: sum_unlocked_points,
 				balance: balance_to_unbond,
 			});
+
+			// Everything that leaves the pool in this call.
+			let mut released_balance = balance_to_unbond;
 
 			let post_info_weight = if member.total_points().is_zero() {
 				// remove any `ClaimPermission` associated with the member.
@@ -2551,6 +2552,7 @@ pub mod pallet {
 					},
 					None => Zero::zero(),
 				};
+				released_balance.saturating_accrue(dangling_withdrawal);
 
 				Self::deposit_event(Event::<T>::MemberRemoved {
 					pool_id: member.pool_id,
@@ -2572,6 +2574,8 @@ pub mod pallet {
 				PoolMembers::<T>::insert(&member_account, member);
 				T::WeightInfo::withdraw_unbonded_update(num_slashing_spans)
 			};
+
+			T::FlowLimiter::note(FlowLane::Withdraw, released_balance)?;
 
 			Ok(Some(post_info_weight.saturating_add(slash_weight)).into())
 		}
