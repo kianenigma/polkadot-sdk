@@ -287,9 +287,9 @@ pub mod pallet {
 		pub fn reset(origin: OriginFor<T>, lane: Box<T::RuntimeFlowLane>) -> DispatchResult {
 			T::ResetOrigin::ensure_origin(origin)?;
 
-			let mut state = Lanes::<T>::get(&*lane).ok_or(Error::<T>::NoLimit)?;
-			state.reset(T::BlockNumberProvider::current_block_number());
-			Lanes::<T>::insert(&*lane, state);
+			let mut lane_state = Lanes::<T>::get(&*lane).ok_or(Error::<T>::NoLimit)?;
+			lane_state.reset(T::BlockNumberProvider::current_block_number());
+			Lanes::<T>::insert(&*lane, lane_state);
 
 			Self::deposit_event(Event::Reset { lane: *lane });
 			Ok(())
@@ -299,9 +299,9 @@ pub mod pallet {
 	impl<T: Config> Pallet<T> {
 		/// Note that `amount` is about to flow through `lane`, see [`FlowLimit::note`].
 		pub fn do_note(lane: T::RuntimeFlowLane, amount: T::Balance) -> DispatchResult {
-			let Some(mut state) = Lanes::<T>::get(&lane) else { return Ok(()) };
+			let Some(mut lane_state) = Lanes::<T>::get(&lane) else { return Ok(()) };
 
-			let tripped = state
+			let tripped = lane_state
 				.try_note(T::BlockNumberProvider::current_block_number(), amount)
 				.map_err(|refused| {
 					// The caller fails and rolls back, so this log is the only trace here.
@@ -312,7 +312,7 @@ pub mod pallet {
 					}
 				})?;
 
-			Lanes::<T>::insert(&lane, state);
+			Lanes::<T>::insert(&lane, lane_state);
 			if tripped {
 				Self::deposit_event(Event::Tripped { lane });
 			}
