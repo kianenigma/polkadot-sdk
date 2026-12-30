@@ -194,8 +194,7 @@ async fn setup_network() -> Result<Network<LocalFileSystem>, anyhow::Error> {
 			let errs = e.into_iter().map(|e| e.to_string()).collect::<Vec<_>>().join(" ");
 			anyhow!("config errs: {errs}")
 		})?;
-	let spawn_fn = zombienet_sdk::environment::get_spawn_fn();
-	let network = spawn_fn(config).await?;
+	let network = cumulus_zombienet_sdk_helpers::spawn_network(config).await?;
 
 	Ok(network)
 }

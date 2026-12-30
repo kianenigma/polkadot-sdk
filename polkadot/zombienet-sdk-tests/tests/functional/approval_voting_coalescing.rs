@@ -68,10 +68,8 @@ async fn approval_voting_coalescing_test() -> Result<(), anyhow::Error> {
 		anyhow!("config errs: {errs}")
 	})?;
 
-	let spawn_fn = zombienet_sdk::environment::get_spawn_fn();
-
 	log::info!("Spawning network");
-	let network = spawn_fn(config).await?;
+	let network = cumulus_zombienet_sdk_helpers::spawn_network(config).await?;
 
 	log::info!("Waiting for network to initialize");
 	let relay_node = network.get_node("validator-0")?;

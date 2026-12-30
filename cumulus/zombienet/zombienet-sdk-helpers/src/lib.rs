@@ -30,7 +30,7 @@ use zombienet_sdk::{
 		utils::H256,
 		Config, OnlineClient, PolkadotConfig,
 	},
-	LocalFileSystem, Network,
+	LocalFileSystem, Network, NetworkConfig,
 };
 
 /// Specifies which block should occupy a full core.
@@ -52,6 +52,49 @@ const WAIT_MAX_BLOCKS_FOR_SESSION: u32 = 50;
 // change, but the first parachain candidate (which triggers PVF preparation)
 // can be delayed by several minutes of collator warm-up, which we must account for.
 const PVF_PREPARE_TIMEOUT_SECS: u64 = 300;
+
+/// Environment variable that overrides [`DEFAULT_NETWORK_SPAWN_TIMEOUT_SECS`], in whole seconds.
+///
+/// The network config's own `network_spawn_timeout` (an hour unless the config sets it) still
+/// applies, so a larger value has no effect.
+pub const NETWORK_SPAWN_TIMEOUT_ENV: &str = "ZOMBIENET_SDK_SPAWN_TIMEOUT_SECS";
+
+/// How long [`spawn_network`] waits for a network to come up, unless
+/// [`NETWORK_SPAWN_TIMEOUT_ENV`] says otherwise.
+///
+/// zombienet-sdk's own limit is an hour. When a node never reports itself up, for example because
+/// another process took its Prometheus port, a CI job would wait that whole hour. Healthy networks
+/// in CI come up in at most about 5 minutes, so 15 minutes leaves plenty of room.
+pub const DEFAULT_NETWORK_SPAWN_TIMEOUT_SECS: u64 = 15 * 60;
+
+/// Spawn `config` with the provider chosen by the environment, as
+/// `zombienet_sdk::environment::get_spawn_fn` does, but fail once the spawn takes longer than
+/// [`DEFAULT_NETWORK_SPAWN_TIMEOUT_SECS`] (or [`NETWORK_SPAWN_TIMEOUT_ENV`] seconds, if set).
+pub async fn spawn_network(
+	config: NetworkConfig,
+) -> Result<Network<LocalFileSystem>, anyhow::Error> {
+	let secs = match std::env::var(NETWORK_SPAWN_TIMEOUT_ENV) {
+		Err(_) => DEFAULT_NETWORK_SPAWN_TIMEOUT_SECS,
+		Ok(value) => match value.parse::<u64>() {
+			Ok(secs) if secs > 0 => secs,
+			_ => {
+				return Err(anyhow!(
+					"{NETWORK_SPAWN_TIMEOUT_ENV} must be a positive number of seconds, got {value:?}"
+				))
+			},
+		},
+	};
+	log::info!("Spawning the network, failing if it is not up within {secs}s");
+	let spawn_fn = zombienet_sdk::environment::get_spawn_fn();
+	match tokio::time::timeout(Duration::from_secs(secs), spawn_fn(config)).await {
+		Ok(network) => Ok(network?),
+		Err(_) => Err(anyhow!(
+			"The network did not come up within {secs}s (set {NETWORK_SPAWN_TIMEOUT_ENV} to change \
+			 this). If the log shows a \"waiting for level\" line, it names the nodes that never \
+			 came up."
+		)),
+	}
+}
 
 /// Format a `sp_runtime::DispatchError` using runtime metadata for human-readable output.
 ///

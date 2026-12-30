@@ -97,8 +97,7 @@ async fn v4_parachain_throughput(
 			anyhow!("config errs: {errs}")
 		})?;
 
-	let spawn_fn = zombienet_sdk::environment::get_spawn_fn();
-	let network = spawn_fn(config).await?;
+	let network = cumulus_zombienet_sdk_helpers::spawn_network(config).await?;
 
 	let relay_node = network.get_node("validator-0")?;
 	let collator_node = network.get_node(collator_names[0].as_str())?;

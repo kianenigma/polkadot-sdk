@@ -102,8 +102,7 @@ async fn dispute_old_finalized() -> Result<(), anyhow::Error> {
 			anyhow!("config errors: {errors}")
 		})?;
 
-	let spawn_fn = zombienet_sdk::environment::get_spawn_fn();
-	let network = spawn_fn(config).await?;
+	let network = cumulus_zombienet_sdk_helpers::spawn_network(config).await?;
 
 	let honest = network.get_node("honest-0")?;
 	let relay_client = honest.wait_client().await?;

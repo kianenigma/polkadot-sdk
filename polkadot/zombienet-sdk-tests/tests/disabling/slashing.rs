@@ -82,8 +82,7 @@ async fn dispute_past_session_slashing() -> Result<(), anyhow::Error> {
 			anyhow!("config errs: {errs}")
 		})?;
 
-	let spawn_fn = zombienet_sdk::environment::get_spawn_fn();
-	let network = spawn_fn(config).await?;
+	let network = cumulus_zombienet_sdk_helpers::spawn_network(config).await?;
 
 	let malus = network.get_node("malicious-backer")?;
 	malus.pause().await?;

@@ -50,6 +50,10 @@ env:
   KUBECONFIG: "/data/config"
   ZOMBIE_SPAWN_CONCURRENCY: "20"
   ZOMBIE_CLEANER_DISABLED: 1
+  # The soak networks are much larger than the regular test networks: give them zombienet-sdk's
+  # one-hour spawn limit instead of the 15 minutes the test helpers default to. A larger value has
+  # no effect, because zombienet-sdk's own limit still applies.
+  ZOMBIENET_SDK_SPAWN_TIMEOUT_SECS: "3600"
 
 jobs:
   preflight:
