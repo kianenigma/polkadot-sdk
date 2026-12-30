@@ -29,8 +29,19 @@ use sp_runtime::{
 	Perbill, Rounding, SaturatedConversion,
 };
 
-/// One window of a lane's limit: at most `cap` can flow at once, and used capacity comes back
-/// linearly, all of it within `window` blocks.
+/// One window of a lane's limit, a leaky bucket: what goes through fills it, and it empties at a
+/// steady `cap / window` per block.
+///
+/// What it guarantees:
+///
+/// - **Bursts:** at most `cap` can go through at once, in one block or in a run of blocks, from an
+///   empty window.
+/// - **Any period:** over any `t` blocks, at most `cap * (1 + t / window)` goes through. So at
+///   most twice `cap` in any `window` blocks: a full burst, then `cap` more as it empties.
+/// - **Rate:** over a long period, at most `cap` per `window` blocks on average.
+///
+/// What it does not guarantee: at most `cap` in every span of `window` blocks, as a sliding
+/// window would. Pick `cap` for the largest burst you accept, and `cap / window` for the rate.
 #[derive(
 	Encode,
 	Decode,
@@ -44,9 +55,9 @@ use sp_runtime::{
 	Debug,
 )]
 pub struct Limit<Balance, BlockNumber> {
-	/// The most that can flow through the lane at once.
+	/// The most that can be in use at once, so the largest burst.
 	pub cap: Balance,
-	/// The number of blocks in which a fully used window becomes fully available again.
+	/// The number of blocks in which a full window empties.
 	pub window: BlockNumber,
 }
 
@@ -65,10 +76,19 @@ pub struct Limit<Balance, BlockNumber> {
 )]
 pub enum Mode {
 	/// Refuse what does not fit, and recover on its own as used capacity comes back.
+	///
+	/// Guarantees what each window guarantees, see [`Limit`]: it slows a flow down to the rate of
+	/// its tightest window, and never stops it.
 	#[codec(index = 0)]
 	Leaky,
 	/// Like [`Mode::Leaky`], and also trip once a note fills any window to `trip_at` of its cap
 	/// or more. A tripped lane refuses everything until it is reset.
+	///
+	/// Guarantees what [`Mode::Leaky`] guarantees, and also: a flow that pushes any window past
+	/// `trip_at` stops completely, until someone with the reset origin looks at it. A flow that
+	/// stays below `trip_at` in every window is never stopped. So a breaker suits a lane where
+	/// heavy use means something is wrong, and a leaky lane suits one where heavy use is
+	/// legitimate but should be spread out.
 	///
 	/// A note that is refused cannot trip the lane: it fails, and the failed call's changes are
 	/// rolled back, the trip included. Nothing flowed, so nothing is lost, but the lane only trips
