@@ -108,11 +108,10 @@ async fn slot_based_3cores_test() -> Result<(), anyhow::Error> {
 	// change will be counted.
 	// Since the calculated backed candidate count is theoretical and the CI tests are observed to
 	// occasionally fail, let's apply 12.5% tolerance to the expected range: 39 - 12.5% =~ 34
-	// Skip the warm-up block: it sometimes holds a single candidate per para.
 	assert_para_throughput(
 		&relay_client,
 		15,
-		WarmUpBlock::Skip,
+		WarmUpBlock::Count,
 		[(ParaId::from(2100), 40..46), (ParaId::from(2200), 40..46)],
 		[],
 	)

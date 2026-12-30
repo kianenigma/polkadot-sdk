@@ -101,7 +101,8 @@ async fn slot_based_12cores_test() -> Result<(), anyhow::Error> {
 	// change will be counted.
 	// Since the calculated backed candidate count is theoretical and the CI tests are observed to
 	// occasionally fail, let's apply 15% tolerance to the expected range: 170 - 15% = 144
-	// Skip the warm-up block: it often holds fewer candidates than there are cores.
+	// Skip the warm-up block. In most failing CI runs it held only 1 or 2 candidates instead of 10,
+	// which together with one short block later in the window took the count below 144.
 	assert_para_throughput(
 		&relay_client,
 		15,

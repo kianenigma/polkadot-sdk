@@ -109,11 +109,10 @@ async fn v4_parachain_throughput(
 	assign_cores(&relay_client, 2900, vec![0, 1]).await?;
 	log::info!("Para 2900 elastic-scaled to 2 cores (V3 descriptors, resubmission on)");
 
-	// Skip the warm-up block: it often holds fewer candidates than there are cores.
 	assert_para_throughput(
 		&relay_client,
 		100,
-		WarmUpBlock::Skip,
+		WarmUpBlock::Count,
 		[(ParaId::from(2900), 255..300)],
 		[],
 	)
