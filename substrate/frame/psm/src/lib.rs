@@ -804,7 +804,6 @@ pub mod pallet {
 			let max_debt = Self::max_asset_debt(&internal_asset, &external_asset, &info);
 			let new_debt = current_debt.saturating_add(internal_equivalent);
 			ensure!(new_debt <= max_debt, Error::<T>::ExceedsMaxPsmDebt);
-			T::FlowLimiter::note(FlowLane::Mint(internal_asset.clone()), internal_equivalent)?;
 
 			let psm_account = Self::psm_account(&internal_asset);
 			// Credit `who` before debiting it, so that the account stays alive throughout.
@@ -821,6 +820,7 @@ pub mod pallet {
 			}
 
 			PsmDebt::<T>::insert(&internal_asset, &external_asset, new_debt);
+			T::FlowLimiter::note(FlowLane::Mint(internal_asset.clone()), internal_equivalent)?;
 
 			Self::deposit_event(Event::Minted {
 				who,
@@ -931,7 +931,6 @@ pub mod pallet {
 				defensive!("PSM reserve is less than expected output amount");
 				return Err(Error::<T>::Unexpected.into());
 			}
-			T::FlowLimiter::note(FlowLane::Redeem(internal_asset.clone()), effective_internal_net)?;
 
 			// `burn_from` would also burn a remainder below `min_balance`, which this pair's debt
 			// may not cover. Send it to the fee destination along with the fee instead, if the fee
@@ -989,6 +988,7 @@ pub mod pallet {
 			PsmDebt::<T>::mutate(&internal_asset, &external_asset, |debt| {
 				*debt = debt.saturating_sub(burned);
 			});
+			T::FlowLimiter::note(FlowLane::Redeem(internal_asset.clone()), burned)?;
 
 			Self::deposit_event(Event::Redeemed {
 				who,
