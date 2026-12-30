@@ -68,12 +68,63 @@
 //! in all of them. So "at most 10k a day, 50k a week and 250k a month" is one lane with three
 //! windows, and the pallet that moves the value calls `note` once.
 //!
+//! One window over time. Each `|` is a note, which adds to what is in use. Each `\` is capacity
+//! coming back, `cap / window` per block, until the window is empty:
+//!
+//! ```text
+//!  in use
+//!   cap  - - - - - - - - - - - - - - - - - - -   a note that would go above `cap` is refused
+//!               |\
+//!               | \
+//!          |\   |  \          |\
+//!          | \  |   \         | \
+//!          |  \ |    \        |  \
+//!          |   \|     \       |   \
+//!    0 ____|           \______|    \_____  blocks ->
+//!          A    B             C
+//!
+//!  A: a note on an empty window.  B: a note on top of what is still in use.
+//! ```
+//!
+//! What a single note does, for example a PSM mint with a limit of 10k a day, 50k a week and 250k
+//! a month:
+//!
+//! ```text
+//!  Psm::mint(3k dotUSD)
+//!    |
+//!    |  T::FlowLimiter::note(FlowLane::Mint(dotUSD), 3k)
+//!    v
+//!  Lanes[Psm(Mint(dotUSD))]            mode: Breaker { trip_at: 80% }, not tripped
+//!    +--------+-------+--------+------------------+
+//!    | window |  cap  | in use | after the note   |
+//!    +--------+-------+--------+------------------+
+//!    | day    |   10k |     6k |   9k  fits       |
+//!    | week   |   50k |    20k |  23k  fits       |
+//!    | month  |  250k |    90k |  93k  fits       |
+//!    +--------+-------+--------+------------------+
+//!    |
+//!    +-- tripped, or over the cap in any window?
+//!    |     yes: refuse with an error, change nothing; the mint fails
+//!    |     no:  add 3k to every window; the mint goes ahead
+//!    |
+//!    +-- a breaker, and some window now at 80% of its cap or more?  (day: 9k >= 8k)
+//!          yes: trip, and refuse every later note until it is reset
+//! ```
+//!
 //! What a lane does when it fills up depends on its [`Mode`]:
 //!
 //! - [`Mode::Leaky`]: it refuses what does not fit, and recovers on its own as capacity comes back.
 //! - [`Mode::Breaker`]: the same, and once a note fills any window to a set share of its cap, the
 //!   lane trips and refuses everything until [`Config::ResetOrigin`] resets it with
 //!   [`Pallet::reset`]. Only notes that went through can trip it, see [`Mode::Breaker`].
+//!
+//! ```text
+//!  Leaky:    fits -> passes     too much -> refused     recovers on its own
+//!
+//!  Breaker:  fits -> passes  --(a window reaches trip_at)-->  tripped: everything refused
+//!              ^                                                   |
+//!              +---------------- ResetOrigin: reset(lane) ---------+
+//! ```
 //!
 //! Amounts are in the units of whatever flows through the lane, e.g. DOT for a DOT lane. This
 //! pallet never converts them into a common unit such as USD, because that would need a price,
