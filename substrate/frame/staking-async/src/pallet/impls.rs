@@ -290,7 +290,6 @@ impl<T: Config> Pallet<T> {
 			new_total <= old_total,
 			"consolidate_unlocked should never increase the total balance of the ledger"
 		);
-		T::FlowLimiter::note(FlowLane::Withdraw, old_total.saturating_sub(new_total))?;
 
 		let ed = asset::existential_deposit::<T>();
 		let used_weight =
@@ -314,6 +313,7 @@ impl<T: Config> Pallet<T> {
 		if new_total < old_total {
 			// Already checked that this won't overflow by entry condition.
 			let value = old_total.defensive_saturating_sub(new_total);
+			T::FlowLimiter::note(FlowLane::Withdraw, value)?;
 			Self::deposit_event(Event::<T>::Withdrawn { stash, amount: value });
 
 			// notify listeners.
