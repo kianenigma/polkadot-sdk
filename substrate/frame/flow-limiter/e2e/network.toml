@@ -1,0 +1,57 @@
+# Westend as the relay chain, Asset Hub with the flow limiter, and Penpal, a chain whose reserves
+# Asset Hub holds. Run `bun specs` first, it writes the chain specs.
+
+[settings]
+timeout = 600
+provider = "native"
+
+[relaychain]
+chain = "westend-local"
+chain_spec_path = ".network/relay.json"
+chain_spec_command = "polkadot export-chain-spec --chain {% raw %}{{chainName}}{% endraw %}"
+default_command = "polkadot"
+
+[[relaychain.nodes]]
+name = "alice"
+validator = true
+rpc_port = 9944
+
+[[relaychain.nodes]]
+name = "bob"
+validator = true
+rpc_port = 9945
+
+[[parachains]]
+id = 1000
+chain = "asset-hub-westend-local"
+chain_spec_path = ".network/asset-hub.json"
+chain_spec_command = "src/to-raw.sh {% raw %}{{chainName}}{% endraw %}"
+
+# Two collators, so that every block is authored by one and imported by the other. A trip that
+# depended on what an earlier extrinsic left in memory would make them disagree.
+[[parachains.collators]]
+name = "asset-hub-1"
+command = "polkadot-omni-node"
+rpc_port = 9946
+args = [
+	"--authoring=slot-based",
+	"-lruntime::flow-limiter=debug,xcm::flow-limit=debug",
+]
+
+[[parachains.collators]]
+name = "asset-hub-2"
+command = "polkadot-omni-node"
+rpc_port = 9947
+args = ["--authoring=slot-based"]
+
+[[parachains]]
+id = 2000
+chain = "penpal-westend-local"
+chain_spec_path = ".network/penpal.json"
+chain_spec_command = "src/to-raw.sh {% raw %}{{chainName}}{% endraw %}"
+
+[[parachains.collators]]
+name = "penpal"
+command = "polkadot-omni-node"
+rpc_port = 9948
+args = ["--authoring=slot-based"]
