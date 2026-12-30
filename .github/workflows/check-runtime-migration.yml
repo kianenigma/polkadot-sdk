@@ -105,7 +105,12 @@ jobs:
       - name: Download CLI
         if: ${{ steps.cache-restore.outputs.cache-matched-key == '' }}
         run: |
-          curl -sL https://github.com/paritytech/try-runtime-cli/releases/download/v0.10.1/try-runtime-x86_64-unknown-linux-musl -o try-runtime
+          # Downloads from GitHub releases sometimes fail with a reset connection or an error page.
+          # -f keeps an error page from being saved as the binary; --retry-all-errors also retries
+          # the connection errors that plain --retry skips.
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors --retry-max-time 600 \
+            --connect-timeout 20 --max-time 180 -o try-runtime \
+            https://github.com/paritytech/try-runtime-cli/releases/download/v0.10.1/try-runtime-x86_64-unknown-linux-musl
           chmod +x ./try-runtime
           ./try-runtime --version
 
@@ -237,7 +242,12 @@ jobs:
 
       - name: Download CLI
         run: |
-          curl -sL https://github.com/paritytech/try-runtime-cli/releases/download/v0.10.1/try-runtime-x86_64-unknown-linux-musl -o try-runtime
+          # Downloads from GitHub releases sometimes fail with a reset connection or an error page.
+          # -f keeps an error page from being saved as the binary; --retry-all-errors also retries
+          # the connection errors that plain --retry skips.
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors --retry-max-time 600 \
+            --connect-timeout 20 --max-time 180 -o try-runtime \
+            https://github.com/paritytech/try-runtime-cli/releases/download/v0.10.1/try-runtime-x86_64-unknown-linux-musl
           chmod +x ./try-runtime
           echo "Using try-runtime-cli version:"
           ./try-runtime --version
