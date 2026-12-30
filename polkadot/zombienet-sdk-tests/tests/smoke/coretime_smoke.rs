@@ -17,7 +17,7 @@
 use crate::utils::{env_or_default, initialize_network, CUMULUS_IMAGE_ENV, INTEGRATION_IMAGE_ENV};
 use anyhow::anyhow;
 use cumulus_zombienet_sdk_helpers::{
-	assert_para_throughput, submit_extrinsic_and_wait_for_finalization_success,
+	assert_para_throughput, submit_extrinsic_and_wait_for_finalization_success, WarmUpBlock,
 };
 use polkadot_primitives::Id as ParaId;
 use zombienet_sdk::{
@@ -83,8 +83,14 @@ async fn coretime_smoke_test() -> Result<(), anyhow::Error> {
 
 	// Wait for coretime chain to produce blocks
 	log::info!("Waiting for coretime chain to produce blocks");
-	assert_para_throughput(&alice_client, 30, [(ParaId::from(CORETIME_PARA_ID), 5..31)], [])
-		.await?;
+	assert_para_throughput(
+		&alice_client,
+		30,
+		WarmUpBlock::Count,
+		[(ParaId::from(CORETIME_PARA_ID), 5..31)],
+		[],
+	)
+	.await?;
 	log::info!("Coretime chain is producing blocks");
 
 	// Configure broker chain
@@ -103,6 +109,7 @@ async fn coretime_smoke_test() -> Result<(), anyhow::Error> {
 	assert_para_throughput(
 		&alice_client,
 		30,
+		WarmUpBlock::Count,
 		[(ParaId::from(CORETIME_PARA_ID), 5..31), (ParaId::from(TEST_PARA_ID), 5..31)],
 		[],
 	)

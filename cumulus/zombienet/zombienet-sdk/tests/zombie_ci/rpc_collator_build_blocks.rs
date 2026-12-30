@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use crate::utils::{initialize_network, BEST_BLOCK_METRIC};
 
-use cumulus_zombienet_sdk_helpers::assert_para_throughput;
+use cumulus_zombienet_sdk_helpers::{assert_para_throughput, WarmUpBlock};
 use polkadot_primitives::Id as ParaId;
 use zombienet_orchestrator::network::node::LogLineCountOptions;
 use zombienet_sdk::{
@@ -31,7 +31,14 @@ async fn rpc_collator_builds_blocks() -> Result<(), anyhow::Error> {
 	let alice_client: OnlineClient<PolkadotConfig> = alice.wait_client().await?;
 
 	log::info!("Ensuring parachain making progress");
-	assert_para_throughput(&alice_client, 20, [(ParaId::from(PARA_ID), 2..40)], []).await?;
+	assert_para_throughput(
+		&alice_client,
+		20,
+		WarmUpBlock::Count,
+		[(ParaId::from(PARA_ID), 2..40)],
+		[],
+	)
+	.await?;
 
 	let dave = network.get_node("dave")?;
 	let eve = network.get_node("eve")?;

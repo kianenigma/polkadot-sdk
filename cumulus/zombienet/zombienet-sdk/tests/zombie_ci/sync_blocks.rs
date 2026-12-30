@@ -5,7 +5,7 @@ use anyhow::anyhow;
 
 use crate::utils::{initialize_network, BEST_BLOCK_METRIC};
 
-use cumulus_zombienet_sdk_helpers::assert_para_throughput;
+use cumulus_zombienet_sdk_helpers::{assert_para_throughput, WarmUpBlock};
 use polkadot_primitives::Id as ParaId;
 use zombienet_sdk::{
 	subxt::{OnlineClient, PolkadotConfig},
@@ -28,7 +28,14 @@ async fn sync_blocks_from_tip_without_connected_collator() -> Result<(), anyhow:
 	let relay_client: OnlineClient<PolkadotConfig> = relay_alice.wait_client().await?;
 
 	log::info!("Ensuring parachain making progress");
-	assert_para_throughput(&relay_client, 10, [(ParaId::from(PARA_ID), 5..11)], []).await?;
+	assert_para_throughput(
+		&relay_client,
+		10,
+		WarmUpBlock::Count,
+		[(ParaId::from(PARA_ID), 5..11)],
+		[],
+	)
+	.await?;
 
 	let para_ferdie = network.get_node("ferdie")?;
 	let para_eve = network.get_node("eve")?;

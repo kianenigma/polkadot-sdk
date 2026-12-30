@@ -17,7 +17,9 @@
 
 use anyhow::anyhow;
 
-use cumulus_zombienet_sdk_helpers::{assert_finality_lag, assert_para_throughput, assign_cores};
+use cumulus_zombienet_sdk_helpers::{
+	assert_finality_lag, assert_para_throughput, assign_cores, WarmUpBlock,
+};
 use polkadot_primitives::Id as ParaId;
 use serde_json::json;
 use zombienet_sdk::{
@@ -57,6 +59,7 @@ async fn block_bundling_three_cores_glutton() -> Result<(), anyhow::Error> {
 	assert_para_throughput(
 		&relay_client,
 		6,
+		WarmUpBlock::Count,
 		[(ParaId::from(PARA_ID), 12..19)],
 		[(ParaId::from(PARA_ID), (para_client.clone(), 44..73))],
 	)

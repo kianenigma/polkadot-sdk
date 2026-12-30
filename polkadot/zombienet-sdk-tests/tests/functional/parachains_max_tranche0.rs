@@ -14,7 +14,7 @@ use crate::utils::{
 	INTEGRATION_IMAGE_ENV,
 };
 use anyhow::anyhow;
-use cumulus_zombienet_sdk_helpers::assert_para_throughput;
+use cumulus_zombienet_sdk_helpers::{assert_para_throughput, WarmUpBlock};
 use polkadot_primitives::Id as ParaId;
 use serde_json::json;
 use zombienet_sdk::{NetworkConfig, NetworkConfigBuilder};
@@ -59,6 +59,7 @@ async fn parachains_max_tranche0_test() -> Result<(), anyhow::Error> {
 	assert_para_throughput(
 		&relay_client,
 		60,
+		WarmUpBlock::Count,
 		[
 			(ParaId::from(2000u32), 5..100),
 			(ParaId::from(2001u32), 5..100),

@@ -11,7 +11,7 @@
 
 use anyhow::anyhow;
 use cumulus_zombienet_sdk_helpers::{
-	assert_finality_lag, assert_para_throughput_after_warm_up, assign_cores,
+	assert_finality_lag, assert_para_throughput, assign_cores, WarmUpBlock,
 };
 use polkadot_primitives::Id as ParaId;
 use rstest::rstest;
@@ -110,8 +110,14 @@ async fn v4_parachain_throughput(
 	log::info!("Para 2900 elastic-scaled to 2 cores (V3 descriptors, resubmission on)");
 
 	// Skip the warm-up block: it often holds fewer candidates than there are cores.
-	assert_para_throughput_after_warm_up(&relay_client, 100, [(ParaId::from(2900), 255..300)], [])
-		.await?;
+	assert_para_throughput(
+		&relay_client,
+		100,
+		WarmUpBlock::Skip,
+		[(ParaId::from(2900), 255..300)],
+		[],
+	)
+	.await?;
 
 	let collator_client: OnlineClient<PolkadotConfig> = collator_node.wait_client().await?;
 	assert_finality_lag(&collator_client, 30).await?;

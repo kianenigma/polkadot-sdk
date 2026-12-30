@@ -5,7 +5,7 @@
 
 use crate::utils::maybe_enable_legacy_collator_protocol;
 use anyhow::anyhow;
-use cumulus_zombienet_sdk_helpers::{assert_finality_lag, assert_para_throughput};
+use cumulus_zombienet_sdk_helpers::{assert_finality_lag, assert_para_throughput, WarmUpBlock};
 use polkadot_primitives::Id as ParaId;
 use serde_json::json;
 use zombienet_sdk::{
@@ -82,6 +82,7 @@ async fn approval_voting_coalescing_test() -> Result<(), anyhow::Error> {
 	assert_para_throughput(
 		&relay_client,
 		30,
+		WarmUpBlock::Count,
 		[
 			(ParaId::from(2000), 11..35),
 			(ParaId::from(2001), 11..35),

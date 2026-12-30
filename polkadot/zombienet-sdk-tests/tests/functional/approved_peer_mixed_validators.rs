@@ -9,7 +9,7 @@
 use anyhow::anyhow;
 use tokio::time::Duration;
 
-use cumulus_zombienet_sdk_helpers::{assert_finality_lag, assert_para_throughput};
+use cumulus_zombienet_sdk_helpers::{assert_finality_lag, assert_para_throughput, WarmUpBlock};
 use polkadot_primitives::Id as ParaId;
 use serde_json::json;
 use zombienet_orchestrator::network::node::LogLineCountOptions;
@@ -113,6 +113,7 @@ async fn approved_peer_mixed_validators_test() -> Result<(), anyhow::Error> {
 	assert_para_throughput(
 		&relay_client,
 		15,
+		WarmUpBlock::Count,
 		[(ParaId::from(2000), 6..16), (ParaId::from(2001), 11..16)],
 		[],
 	)

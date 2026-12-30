@@ -5,7 +5,9 @@ use anyhow::anyhow;
 
 use crate::utils::{initialize_network, BEST_BLOCK_METRIC};
 
-use cumulus_zombienet_sdk_helpers::{assert_para_is_registered, assert_para_throughput};
+use cumulus_zombienet_sdk_helpers::{
+	assert_para_is_registered, assert_para_throughput, WarmUpBlock,
+};
 use polkadot_primitives::Id as ParaId;
 use serde_json::json;
 use std::{sync::Arc, time::Duration};
@@ -54,7 +56,14 @@ async fn pov_recovery() -> Result<(), anyhow::Error> {
 	assert_para_is_registered(&validator_client, ParaId::from(PARA_ID), 30).await?;
 
 	log::info!("Ensuring parachain making progress");
-	assert_para_throughput(&validator_client, 20, [(ParaId::from(PARA_ID), 2..20)], []).await?;
+	assert_para_throughput(
+		&validator_client,
+		20,
+		WarmUpBlock::Count,
+		[(ParaId::from(PARA_ID), 2..20)],
+		[],
+	)
+	.await?;
 
 	for (name, timeout_secs) in [("bob", 600u64)] {
 		log::info!("Checking block production for {name} within {timeout_secs}s");

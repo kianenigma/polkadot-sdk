@@ -7,7 +7,7 @@ use crate::utils::maybe_enable_legacy_collator_protocol;
 use anyhow::anyhow;
 use tokio::time::Duration;
 
-use cumulus_zombienet_sdk_helpers::assert_para_throughput;
+use cumulus_zombienet_sdk_helpers::{assert_para_throughput, WarmUpBlock};
 use polkadot_primitives::Id as ParaId;
 use serde_json::json;
 use zombienet_orchestrator::network::node::LogLineCountOptions;
@@ -117,6 +117,7 @@ async fn spam_statement_distribution_requests_test() -> Result<(), anyhow::Error
 	assert_para_throughput(
 		&relay_client,
 		2,
+		WarmUpBlock::Count,
 		[(ParaId::from(2000), 2..3), (ParaId::from(2001), 2..3)],
 		[],
 	)
@@ -136,6 +137,7 @@ async fn spam_statement_distribution_requests_test() -> Result<(), anyhow::Error
 	assert_para_throughput(
 		&relay_client,
 		10,
+		WarmUpBlock::Count,
 		[(ParaId::from(2000), 9..11), (ParaId::from(2001), 9..11)],
 		[],
 	)

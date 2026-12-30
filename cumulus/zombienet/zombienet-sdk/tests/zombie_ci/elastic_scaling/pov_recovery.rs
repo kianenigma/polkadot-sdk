@@ -6,7 +6,9 @@ use std::{sync::Arc, time::Duration};
 
 use crate::utils::initialize_network;
 
-use cumulus_zombienet_sdk_helpers::{assert_para_throughput, assign_cores, wait_for_pvf_prepare};
+use cumulus_zombienet_sdk_helpers::{
+	assert_para_throughput, assign_cores, wait_for_pvf_prepare, WarmUpBlock,
+};
 use polkadot_primitives::Id as ParaId;
 use serde_json::json;
 use zombienet_orchestrator::network::node::LogLineCountOptions;
@@ -50,7 +52,14 @@ async fn elastic_scaling_pov_recovery() -> Result<(), anyhow::Error> {
 	wait_for_pvf_prepare(&network, 1).await?;
 
 	log::info!("Ensuring parachain making progress");
-	assert_para_throughput(&relay_client, 20, [(ParaId::from(PARA_ID), 36..41)], []).await?;
+	assert_para_throughput(
+		&relay_client,
+		20,
+		WarmUpBlock::Count,
+		[(ParaId::from(PARA_ID), 36..41)],
+		[],
+	)
+	.await?;
 
 	// We want to make sure that none of the consensus hook checks fail, even if the chain makes
 	// progress. If below log line occurred 1 or more times then test failed.

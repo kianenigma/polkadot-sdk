@@ -12,6 +12,7 @@ use crate::utils::{
 use anyhow::anyhow;
 use cumulus_zombienet_sdk_helpers::{
 	assert_para_throughput, submit_extrinsic_and_wait_for_finalization_success_with_timeout,
+	WarmUpBlock,
 };
 use polkadot_primitives::Id as ParaId;
 use serde_json::json;
@@ -123,7 +124,8 @@ async fn coretime_shared_core_inner(number_of_paras: u32) -> Result<(), anyhow::
 	for id in para_ids.iter() {
 		para_throughput_map.insert(ParaId::from(*id), min..max);
 	}
-	assert_para_throughput(&relay_client, num_blocks, para_throughput_map, []).await?;
+	assert_para_throughput(&relay_client, num_blocks, WarmUpBlock::Count, para_throughput_map, [])
+		.await?;
 	log::info!("All parachains producing blocks");
 
 	log::info!("Test finished successfully");

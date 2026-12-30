@@ -24,7 +24,7 @@ use crate::utils::{
 use anyhow::anyhow;
 use cumulus_zombienet_sdk_helpers::{
 	assert_para_throughput, submit_extrinsic_and_wait_for_finalization_success,
-	wait_for_first_session_change, wait_for_nth_session_change,
+	wait_for_first_session_change, wait_for_nth_session_change, WarmUpBlock,
 };
 use polkadot_primitives::Id as ParaId;
 use zombienet_sdk::{
@@ -124,7 +124,14 @@ async fn precompile_pvf_smoke_test() -> Result<(), anyhow::Error> {
 
 	// Wait for parachain to  produce blocks
 	log::info!("Waiting for parachain {} to be registered and produce blocks", PARA_ID);
-	assert_para_throughput(&relay_client, 20, [(ParaId::from(PARA_ID), 5..21)], []).await?;
+	assert_para_throughput(
+		&relay_client,
+		20,
+		WarmUpBlock::Count,
+		[(ParaId::from(PARA_ID), 5..21)],
+		[],
+	)
+	.await?;
 	log::info!("Parachain {} is producing blocks", PARA_ID);
 
 	// Check Dave didn't prepare PVF

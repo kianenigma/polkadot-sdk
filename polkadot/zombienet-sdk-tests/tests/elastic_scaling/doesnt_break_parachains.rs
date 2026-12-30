@@ -10,7 +10,7 @@ use crate::utils::{assert_candidates_version, maybe_enable_legacy_collator_proto
 use anyhow::anyhow;
 use codec::Decode;
 use cumulus_zombienet_sdk_helpers::{
-	assert_finality_lag, assert_para_throughput, assign_cores, wait_for_pvf_prepare,
+	assert_finality_lag, assert_para_throughput, assign_cores, wait_for_pvf_prepare, WarmUpBlock,
 };
 use polkadot_primitives::{CandidateDescriptorVersion, CoreIndex, Id as ParaId};
 use rstest::rstest;
@@ -127,7 +127,8 @@ async fn parachain_doesnt_break_with_unused_cores(
 	} else {
 		// Expect the parachain to be making normal progress, 1 candidate backed per relay chain
 		// block. Lowering to 12 to make sure CI passes.
-		assert_para_throughput(&relay_client, 15, [(para_id, 12..16)], []).await?;
+		assert_para_throughput(&relay_client, 15, WarmUpBlock::Count, [(para_id, 12..16)], [])
+			.await?;
 	}
 
 	let para_client = para_node.wait_client().await?;

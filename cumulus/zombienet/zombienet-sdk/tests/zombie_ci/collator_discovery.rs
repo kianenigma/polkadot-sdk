@@ -29,7 +29,7 @@ use crate::utils::{initialize_network, BEST_BLOCK_METRIC};
 use anyhow::anyhow;
 use cumulus_zombienet_sdk_helpers::{
 	assert_para_throughput, submit_sudo_runtime_upgrade, wait_for_authority_discovery_keys,
-	wait_for_pallet_in_metadata, wait_for_pvf_prepare, wait_for_runtime_upgrade,
+	wait_for_pallet_in_metadata, wait_for_pvf_prepare, wait_for_runtime_upgrade, WarmUpBlock,
 };
 use polkadot_primitives::Id as ParaId;
 use std::{
@@ -410,7 +410,14 @@ async fn collator_discovery_full_mesh_with_tight_non_reserved_budget() -> Result
 
 	// Wait for parachain block production to confirm collators are talking to the relay chain.
 	log::info!("Waiting for parachain block production (pre-upgrade)");
-	assert_para_throughput(&relay_client, 10, [(ParaId::from(PARA_ID), 7..11)], []).await?;
+	assert_para_throughput(
+		&relay_client,
+		10,
+		WarmUpBlock::Count,
+		[(ParaId::from(PARA_ID), 7..11)],
+		[],
+	)
+	.await?;
 
 	// Obtain a parachain client for storage queries.
 	let para_node = network.get_node(collator_names()[0])?;
@@ -473,7 +480,14 @@ async fn collator_discovery_full_mesh_with_tight_non_reserved_budget() -> Result
 	// Step 6: parachain throughput remains healthy with the discovery mesh active.
 	wait_for_pvf_prepare(&network, 2).await?;
 	log::info!("Checking parachain throughput post-discovery");
-	assert_para_throughput(&relay_client, 10, [(ParaId::from(PARA_ID), 7..11)], []).await?;
+	assert_para_throughput(
+		&relay_client,
+		10,
+		WarmUpBlock::Count,
+		[(ParaId::from(PARA_ID), 7..11)],
+		[],
+	)
+	.await?;
 
 	log::info!("Test finished successfully.");
 	Ok(())
