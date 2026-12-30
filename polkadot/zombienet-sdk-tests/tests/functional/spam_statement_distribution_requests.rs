@@ -101,8 +101,7 @@ async fn spam_statement_distribution_requests_test() -> Result<(), anyhow::Error
 			anyhow!("config errs: {errs}")
 		})?;
 
-	let spawn_fn = zombienet_sdk::environment::get_spawn_fn();
-	let network = spawn_fn(config).await?;
+	let network = cumulus_zombienet_sdk_helpers::spawn_network(config).await?;
 
 	let malus = network.get_node("malus")?;
 	let honest = network.get_node("honest-0")?;

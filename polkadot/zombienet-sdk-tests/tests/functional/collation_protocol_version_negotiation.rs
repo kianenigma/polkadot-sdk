@@ -86,8 +86,7 @@ async fn collation_protocol_version_negotiation() -> Result<(), anyhow::Error> {
 			anyhow!("config errs: {errs}")
 		})?;
 
-	let spawn_fn = zombienet_sdk::environment::get_spawn_fn();
-	let network = spawn_fn(config).await?;
+	let network = cumulus_zombienet_sdk_helpers::spawn_network(config).await?;
 
 	let relay_client: OnlineClient<PolkadotConfig> =
 		network.get_node("validator-exp-0")?.wait_client().await?;

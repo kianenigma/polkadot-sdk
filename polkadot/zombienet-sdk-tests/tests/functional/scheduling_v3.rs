@@ -133,8 +133,7 @@ async fn scheduling_v2_and_v3_collator_with_v3_validators(
 			anyhow!("config errs: {errs}")
 		})?;
 
-	let spawn_fn = zombienet_sdk::environment::get_spawn_fn();
-	let network = spawn_fn(config).await?;
+	let network = cumulus_zombienet_sdk_helpers::spawn_network(config).await?;
 
 	let relay_node = network.get_node("validator-0")?;
 	let para_v3_node = network.get_node("collator-2700")?;
@@ -277,8 +276,7 @@ async fn scheduling_v3_es_collator_with_v3_validators() -> Result<(), anyhow::Er
 			anyhow!("config errs: {errs}")
 		})?;
 
-	let spawn_fn = zombienet_sdk::environment::get_spawn_fn();
-	let network = spawn_fn(config).await?;
+	let network = cumulus_zombienet_sdk_helpers::spawn_network(config).await?;
 
 	let relay_node = network.get_node("validator-0")?;
 	let para_node = network.get_node("collator-2800")?;

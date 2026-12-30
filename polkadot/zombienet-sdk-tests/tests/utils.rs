@@ -36,8 +36,7 @@ pub async fn initialize_network(
 	config: NetworkConfig,
 ) -> Result<Network<LocalFileSystem>, anyhow::Error> {
 	// Spawn network
-	let spawn_fn = zombienet_sdk::environment::get_spawn_fn();
-	let network = spawn_fn(config).await?;
+	let network = cumulus_zombienet_sdk_helpers::spawn_network(config).await?;
 
 	// Do not terminate network after the test is finished.
 	// This is needed for CI to get logs from k8s.

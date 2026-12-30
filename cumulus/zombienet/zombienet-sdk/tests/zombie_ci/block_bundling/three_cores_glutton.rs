@@ -39,8 +39,7 @@ async fn block_bundling_three_cores_glutton() -> Result<(), anyhow::Error> {
 
 	let config = build_network_config().await?;
 
-	let spawn_fn = zombienet_sdk::environment::get_spawn_fn();
-	let network = spawn_fn(config).await?;
+	let network = cumulus_zombienet_sdk_helpers::spawn_network(config).await?;
 
 	let relay_node = network.get_node("validator-0")?;
 	let para_node = network.get_node("collator-1")?;

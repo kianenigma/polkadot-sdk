@@ -198,8 +198,7 @@ async fn v3_dynamic_enablement_test(
 			anyhow!("config errs: {errs}")
 		})?;
 
-	let spawn_fn = zombienet_sdk::environment::get_spawn_fn();
-	let network = spawn_fn(config).await?;
+	let network = cumulus_zombienet_sdk_helpers::spawn_network(config).await?;
 
 	let relay_node = network.get_node("validator-0")?;
 	let para_node = network.get_node("collator-2900-a")?;

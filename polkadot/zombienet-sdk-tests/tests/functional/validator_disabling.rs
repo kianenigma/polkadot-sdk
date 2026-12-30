@@ -84,9 +84,8 @@ async fn validator_disabling_test() -> Result<(), anyhow::Error> {
 			anyhow!("config errors: {errors}")
 		})?;
 
-	let spawn_fn = zombienet_sdk::environment::get_spawn_fn();
 	log::info!("Spawning network");
-	let network = spawn_fn(config_builder).await?;
+	let network = cumulus_zombienet_sdk_helpers::spawn_network(config_builder).await?;
 
 	log::info!("Waiting for parablocks to be produced");
 	let honest_validator = network.get_node("honest-validator-0")?;
