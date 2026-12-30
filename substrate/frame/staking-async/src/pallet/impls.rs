@@ -260,6 +260,8 @@ impl<T: Config> Pallet<T> {
 	pub(super) fn do_withdraw_unbonded(controller: &T::AccountId) -> Result<Weight, DispatchError> {
 		let mut ledger = Self::ledger(Controller(controller.clone()))?;
 		let (stash, old_total) = (ledger.stash.clone(), ledger.total);
+		// Checked here because it is forgotten if the stash is killed below.
+		let is_virtual_staker = Self::is_virtual_staker(&stash);
 		let active_era = Rotator::<T>::active_era();
 
 		// Ensure slashes of the last and the active era are applied. Else we block the
@@ -313,7 +315,11 @@ impl<T: Config> Pallet<T> {
 		if new_total < old_total {
 			// Already checked that this won't overflow by entry condition.
 			let value = old_total.defensive_saturating_sub(new_total);
-			T::FlowLimiter::note(FlowLane::Withdraw, value)?;
+			// The funds of a virtual staker are not held here. Nothing leaves staking until whoever
+			// manages them, such as a pool, pays them out, and that has its own limit.
+			if !is_virtual_staker {
+				T::FlowLimiter::note(FlowLane::Withdraw, value)?;
+			}
 			Self::deposit_event(Event::<T>::Withdrawn { stash, amount: value });
 
 			// notify listeners.

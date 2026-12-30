@@ -1553,6 +1553,14 @@ pub mod pallet {
 	#[pallet::composite_enum]
 	pub enum FlowLane {
 		/// The stake that leaves staking when unbonded funds are withdrawn.
+		///
+		/// Not that of virtual stakers, such as nomination pools that hold the stake of their
+		/// members by delegation: whoever manages their funds has to limit what it pays out. Pools
+		/// that hold it themselves are ordinary stakers. Do not limit this lane with those, since
+		/// anyone can make them withdraw, and so close it.
+		///
+		/// When all unlocking chunks of a staker are in use, `unbond` withdraws first, so it fails
+		/// too while the lane is closed.
 		#[codec(index = 0)]
 		Withdraw,
 	}
