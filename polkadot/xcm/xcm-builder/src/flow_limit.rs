@@ -117,10 +117,9 @@
 
 use core::marker::PhantomData;
 use frame_support::{
-	storage::{with_transaction, TransactionOutcome},
+	storage::{transactional::with_transaction_opaque_err, TransactionOutcome},
 	traits::{Contains, FlowLimit, ProcessMessage, ProcessMessageError},
 };
-use sp_runtime::DispatchError;
 use sp_weights::{Weight, WeightMeter};
 use xcm::prelude::*;
 use xcm_executor::{traits::TransactAsset, AssetsInHolding};
@@ -215,8 +214,7 @@ impl<
 			// If refused, `result` is dropped in here, so what dropping it does is rolled back too.
 			Self::note_out(what, who)?;
 			Ok(result)
-		})
-		.unwrap_or(Err(XcmError::ExceedsStackLimit))
+		})?
 	}
 
 	/// Run `f`, then note that `what` left the account of `from` and entered another. All or
@@ -253,18 +251,21 @@ impl<
 			}
 		});
 		// If the closure did not run, `what` is still here.
-		result.unwrap_or_else(|_| Err((what, XcmError::ExceedsStackLimit)))
+		result.unwrap_or_else(|error| Err((what, error)))
 	}
 }
 
 /// Run `f` in a storage transaction that is rolled back if `f` fails.
 ///
-/// The outer error means that `f` did not run, because there are too many nested transactions.
-fn transactional<R, E>(f: impl FnOnce() -> Result<R, E>) -> Result<Result<R, E>, DispatchError> {
-	with_transaction(|| match f() {
-		Ok(result) => TransactionOutcome::Commit(Ok(Ok(result))),
-		Err(error) => TransactionOutcome::Rollback(Ok(Err(error))),
+/// The outer error means that `f` did not run, since storage transactions can only be nested so
+/// deep. It has nothing to do with limits or assets. [`crate::FrameTransactionalProcessor`] returns
+/// the same one for this.
+fn transactional<R, E>(f: impl FnOnce() -> Result<R, E>) -> Result<Result<R, E>, XcmError> {
+	with_transaction_opaque_err(|| match f() {
+		Ok(result) => TransactionOutcome::Commit(Ok(result)),
+		Err(error) => TransactionOutcome::Rollback(Err(error)),
 	})
+	.map_err(|()| XcmError::ExceedsStackLimit)
 }
 
 impl<
