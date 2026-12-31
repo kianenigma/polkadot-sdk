@@ -35,9 +35,11 @@
 //!   can leave by a teleport, which is not noted either. Not handled yet.
 //!
 //! A message from another chain that goes over a limit is not failed, since the sending chain has
-//! already burned its side and the funds would be stranded. [`ParkOnFlowLimit`] rolls the whole
-//! message back and leaves it in the queue as overweight, so anyone can execute it again once the
-//! lane has room. A local execution over a limit fails, and the extrinsic with it.
+//! already burned its side and the funds would be stranded. [`ParkOnFlowLimit`] has the queue roll
+//! back the whole message and keep it as overweight. The queue knows nothing about limits, and does
+//! not run it again when there is room. Someone has to do that by hand, which anyone can. If there
+//! is still no room it fails, and the message stays. A local execution over a limit fails, and the
+//! extrinsic with it.
 //!
 //! ## Order and transactional context
 //!
@@ -319,7 +321,8 @@ impl<
 ///
 /// A parked message is reported as [`ProcessMessageError::Overweight`] with the maximum weight.
 /// The message queue then rolls back everything the message did, keeps it, and moves on to the
-/// next message. Anyone can execute the parked message later as an overweight message.
+/// next message. Anyone can execute the parked message later as an overweight message. If it goes
+/// over a limit again, that fails and the message stays in the queue.
 pub struct ParkOnFlowLimit<Inner>(PhantomData<Inner>);
 
 impl<Inner: ProcessMessage> ProcessMessage for ParkOnFlowLimit<Inner> {
