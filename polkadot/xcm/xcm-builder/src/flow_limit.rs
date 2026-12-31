@@ -202,47 +202,53 @@ impl<
 		Ok(())
 	}
 
-	/// Take `what` out of the account of `who` with `take`, then note it. Both or neither.
-	fn take_and_note<R>(
+	/// Run `f`, then note that `what` left the account of `who`. Both or neither.
+	///
+	/// `f` must take exactly `what` out of that account.
+	fn note_out_after<R>(
 		what: &Asset,
 		who: &Location,
-		take: impl FnOnce() -> Result<R, XcmError>,
+		f: impl FnOnce() -> Result<R, XcmError>,
 	) -> Result<R, XcmError> {
 		transactional(|| {
-			let taken = take()?;
-			// If refused, `taken` is dropped in here, so what dropping it does is rolled back too.
+			let result = f()?;
+			// If refused, `result` is dropped in here, so what dropping it does is rolled back too.
 			Self::note_out(what, who)?;
-			Ok(taken)
+			Ok(result)
 		})
 		.unwrap_or(Err(XcmError::ExceedsStackLimit))
 	}
 
-	/// Transfer `what` out of the account of `from` with `transfer`, then note it. Both or neither.
-	fn transfer_and_note<R>(
+	/// Run `f`, then note that `what` left the account of `from` and entered another. All or
+	/// nothing.
+	///
+	/// `f` must transfer exactly `what` between those accounts.
+	fn note_transfer_after<R>(
 		what: &Asset,
 		from: &Location,
-		transfer: impl FnOnce() -> Result<R, XcmError>,
+		f: impl FnOnce() -> Result<R, XcmError>,
 	) -> Result<R, XcmError> {
-		Self::take_and_note(what, from, || {
-			let transferred = transfer()?;
+		Self::note_out_after(what, from, || {
+			let result = f()?;
 			Self::note_in(what)?;
-			Ok(transferred)
+			Ok(result)
 		})
 	}
 
-	/// Note `what`, then put it into an account with `deposit`. Both or neither.
+	/// Note that `what` enters an account, then run `f`. Both or neither.
 	///
-	/// Rolls back everything `deposit` did if it fails, so `deposit` must return all of `what`
-	/// then. Transactors do, since they are given one asset at a time.
-	fn note_and_deposit<R>(
+	/// `f` must put what it is given into that account. Everything it did is rolled back if it
+	/// fails, so it must return all of `what` then. Transactors do, since they are given one asset
+	/// at a time.
+	fn note_in_before<R>(
 		mut what: AssetsInHolding,
-		deposit: impl FnOnce(AssetsInHolding) -> Result<R, (AssetsInHolding, XcmError)>,
+		f: impl FnOnce(AssetsInHolding) -> Result<R, (AssetsInHolding, XcmError)>,
 	) -> Result<R, (AssetsInHolding, XcmError)> {
 		let result = transactional(|| {
 			let what = core::mem::replace(&mut what, AssetsInHolding::new());
 			let noted = what.fungible_assets_iter().try_for_each(|asset| Self::note_in(&asset));
 			match noted {
-				Ok(()) => deposit(what),
+				Ok(()) => f(what),
 				Err(error) => Err((what, error)),
 			}
 		});
@@ -290,7 +296,7 @@ impl<
 		who: &Location,
 		context: Option<&XcmContext>,
 	) -> Result<(), (AssetsInHolding, XcmError)> {
-		Self::note_and_deposit(what, |what| Inner::deposit_asset(what, who, context))
+		Self::note_in_before(what, |what| Inner::deposit_asset(what, who, context))
 	}
 
 	fn deposit_asset_with_surplus(
@@ -298,7 +304,7 @@ impl<
 		who: &Location,
 		context: Option<&XcmContext>,
 	) -> Result<Weight, (AssetsInHolding, XcmError)> {
-		Self::note_and_deposit(what, |what| Inner::deposit_asset_with_surplus(what, who, context))
+		Self::note_in_before(what, |what| Inner::deposit_asset_with_surplus(what, who, context))
 	}
 
 	fn withdraw_asset(
@@ -306,7 +312,7 @@ impl<
 		who: &Location,
 		maybe_context: Option<&XcmContext>,
 	) -> Result<AssetsInHolding, XcmError> {
-		Self::take_and_note(what, who, || Inner::withdraw_asset(what, who, maybe_context))
+		Self::note_out_after(what, who, || Inner::withdraw_asset(what, who, maybe_context))
 	}
 
 	fn withdraw_asset_with_surplus(
@@ -314,7 +320,7 @@ impl<
 		who: &Location,
 		maybe_context: Option<&XcmContext>,
 	) -> Result<(AssetsInHolding, Weight), XcmError> {
-		Self::take_and_note(what, who, || {
+		Self::note_out_after(what, who, || {
 			Inner::withdraw_asset_with_surplus(what, who, maybe_context)
 		})
 	}
@@ -325,7 +331,7 @@ impl<
 		to: &Location,
 		context: &XcmContext,
 	) -> Result<Asset, XcmError> {
-		Self::transfer_and_note(asset, from, || {
+		Self::note_transfer_after(asset, from, || {
 			Inner::internal_transfer_asset(asset, from, to, context)
 		})
 	}
@@ -336,7 +342,7 @@ impl<
 		to: &Location,
 		context: &XcmContext,
 	) -> Result<(Asset, Weight), XcmError> {
-		Self::transfer_and_note(asset, from, || {
+		Self::note_transfer_after(asset, from, || {
 			Inner::internal_transfer_asset_with_surplus(asset, from, to, context)
 		})
 	}
@@ -347,7 +353,7 @@ impl<
 		to: &Location,
 		context: &XcmContext,
 	) -> Result<Asset, XcmError> {
-		Self::transfer_and_note(asset, from, || Inner::transfer_asset(asset, from, to, context))
+		Self::note_transfer_after(asset, from, || Inner::transfer_asset(asset, from, to, context))
 	}
 
 	fn transfer_asset_with_surplus(
@@ -356,7 +362,7 @@ impl<
 		to: &Location,
 		context: &XcmContext,
 	) -> Result<(Asset, Weight), XcmError> {
-		Self::transfer_and_note(asset, from, || {
+		Self::note_transfer_after(asset, from, || {
 			Inner::transfer_asset_with_surplus(asset, from, to, context)
 		})
 	}
