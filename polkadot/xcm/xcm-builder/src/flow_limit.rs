@@ -134,6 +134,9 @@ const LOG_TARGET: &str = "xcm::flow-limit";
 // a flag in storage included. An `environmental!` value is plain memory, scoped to one call of
 // `ParkOnFlowLimit::process_message`, so it survives the rollback and cannot leak into the next
 // message.
+//
+// A local execution does not go through the message queue, so nothing is set there. It does not
+// need it: the extrinsic fails.
 environmental::environmental!(limit_reached: bool);
 
 /// The lanes [`FlowLimitedTransactor`] notes, made by the runtime's lane type.
