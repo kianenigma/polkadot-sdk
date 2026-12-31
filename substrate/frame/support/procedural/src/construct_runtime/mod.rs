@@ -394,10 +394,11 @@ fn construct_runtime_final_expansion(
 	let inherent =
 		expand::expand_outer_inherent(&name, &block, &unchecked_extrinsic, &pallets, &scrate);
 	let validate_unsigned = expand::expand_outer_validate_unsigned(&name, &pallets, &scrate);
-	let freeze_reason = expand::expand_outer_freeze_reason(&pallets, &scrate);
-	let hold_reason = expand::expand_outer_hold_reason(&pallets, &scrate);
-	let lock_id = expand::expand_outer_lock_id(&pallets, &scrate);
-	let slash_reason = expand::expand_outer_slash_reason(&pallets, &scrate);
+	let freeze_reason = expand::expand_outer_freeze_reason(&name, &pallets, &scrate);
+	let hold_reason = expand::expand_outer_hold_reason(&name, &pallets, &scrate);
+	let lock_id = expand::expand_outer_lock_id(&name, &pallets, &scrate);
+	let slash_reason = expand::expand_outer_slash_reason(&name, &pallets, &scrate);
+	let flow_lane = expand::expand_outer_flow_lane(&name, &pallets, &scrate);
 	let integrity_test = decl_integrity_test(&scrate);
 	let static_assertions = decl_static_assertions(&name, &pallets, &scrate);
 
@@ -476,6 +477,8 @@ fn construct_runtime_final_expansion(
 		#lock_id
 
 		#slash_reason
+
+		#flow_lane
 
 		#integrity_test
 

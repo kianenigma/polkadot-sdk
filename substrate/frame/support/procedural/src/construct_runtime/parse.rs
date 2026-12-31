@@ -42,6 +42,7 @@ mod keyword {
 	syn::custom_keyword!(Task);
 	syn::custom_keyword!(LockId);
 	syn::custom_keyword!(SlashReason);
+	syn::custom_keyword!(FlowLane);
 	syn::custom_keyword!(exclude_parts);
 	syn::custom_keyword!(use_parts);
 	syn::custom_keyword!(expanded);
@@ -329,6 +330,7 @@ pub enum PalletPartKeyword {
 	Task(keyword::Task),
 	LockId(keyword::LockId),
 	SlashReason(keyword::SlashReason),
+	FlowLane(keyword::FlowLane),
 }
 
 impl Parse for PalletPartKeyword {
@@ -363,6 +365,8 @@ impl Parse for PalletPartKeyword {
 			Ok(Self::LockId(input.parse()?))
 		} else if lookahead.peek(keyword::SlashReason) {
 			Ok(Self::SlashReason(input.parse()?))
+		} else if lookahead.peek(keyword::FlowLane) {
+			Ok(Self::FlowLane(input.parse()?))
 		} else {
 			Err(lookahead.error())
 		}
@@ -387,6 +391,7 @@ impl PalletPartKeyword {
 			Self::Task(_) => "Task",
 			Self::LockId(_) => "LockId",
 			Self::SlashReason(_) => "SlashReason",
+			Self::FlowLane(_) => "FlowLane",
 		}
 	}
 
@@ -397,7 +402,18 @@ impl PalletPartKeyword {
 
 	/// Returns the names of all pallet parts that allow to have a generic argument.
 	fn all_generic_arg() -> &'static [&'static str] {
-		&["Event", "Error", "Origin", "Config", "Task"]
+		&[
+			"Event",
+			"Error",
+			"Origin",
+			"Config",
+			"Task",
+			"FreezeReason",
+			"HoldReason",
+			"LockId",
+			"SlashReason",
+			"FlowLane",
+		]
 	}
 }
 
@@ -418,6 +434,7 @@ impl ToTokens for PalletPartKeyword {
 			Self::Task(inner) => inner.to_tokens(tokens),
 			Self::LockId(inner) => inner.to_tokens(tokens),
 			Self::SlashReason(inner) => inner.to_tokens(tokens),
+			Self::FlowLane(inner) => inner.to_tokens(tokens),
 		}
 	}
 }

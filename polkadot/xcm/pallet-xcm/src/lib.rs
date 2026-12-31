@@ -761,6 +761,37 @@ pub mod pallet {
 		AuthorizeAlias,
 	}
 
+	/// The flows of XCM that can be limited, see [`xcm_builder::FlowLimitedTransactor`].
+	///
+	/// The fields are of XCM v5 and not of the latest version, so that a new version does not
+	/// silently change the encoding of lanes that have a limit.
+	#[pallet::composite_enum]
+	pub enum FlowLane {
+		/// An asset released from the account of a holder of the reserves of another chain.
+		#[codec(index = 0)]
+		ReserveRelease { asset: xcm::v5::AssetId, holder: xcm::v5::Location },
+		/// An asset taken out of any account by XCM.
+		#[codec(index = 1)]
+		Withdraw(xcm::v5::AssetId),
+		/// An asset put into any account by XCM.
+		#[codec(index = 2)]
+		Deposit(xcm::v5::AssetId),
+	}
+
+	impl xcm_builder::XcmFlowLane for FlowLane {
+		fn withdraw(asset: xcm::v5::AssetId) -> Self {
+			Self::Withdraw(asset)
+		}
+
+		fn deposit(asset: xcm::v5::AssetId) -> Self {
+			Self::Deposit(asset)
+		}
+
+		fn reserve_release(asset: xcm::v5::AssetId, holder: xcm::v5::Location) -> Self {
+			Self::ReserveRelease { asset, holder }
+		}
+	}
+
 	#[pallet::error]
 	pub enum Error<T> {
 		/// The desired destination was unreachable, generally because there is a no way of routing

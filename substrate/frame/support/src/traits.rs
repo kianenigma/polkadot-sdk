@@ -124,6 +124,9 @@ pub use safe_mode::{SafeMode, SafeModeError, SafeModeNotify};
 mod tx_pause;
 pub use tx_pause::{TransactionPause, TransactionPauseError};
 
+mod flow_limit;
+pub use flow_limit::FlowLimit;
+
 pub mod dynamic_params;
 
 pub mod tasks;

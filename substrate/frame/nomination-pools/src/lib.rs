@@ -365,7 +365,7 @@ use frame_support::{
 	traits::{
 		fungible::{Inspect, InspectFreeze, Mutate, MutateFreeze},
 		tokens::{Fortitude, Preservation},
-		Contains, Defensive, DefensiveOption, DefensiveResult, DefensiveSaturating, Get,
+		Contains, Defensive, DefensiveOption, DefensiveResult, DefensiveSaturating, FlowLimit, Get,
 	},
 	DefaultNoBound, PalletError,
 };
@@ -1664,6 +1664,9 @@ pub mod pallet {
 		/// Weight information for extrinsics in this pallet.
 		type WeightInfo: weights::WeightInfo;
 
+		/// Limits how much members can withdraw from all pools together per unit of time.
+		type FlowLimiter: FlowLimit<FlowLane, BalanceOf<Self>>;
+
 		/// The currency type used for nomination pool.
 		type Currency: Mutate<Self::AccountId>
 			+ MutateFreeze<Self::AccountId, Id = Self::RuntimeFreezeReason>;
@@ -1972,6 +1975,14 @@ pub mod pallet {
 			max_members_per_pool: Option<u32>,
 			global_max_commission: Option<Perbill>,
 		},
+	}
+
+	/// The flows of this pallet that can be limited, see [`Config::FlowLimiter`].
+	#[pallet::composite_enum]
+	pub enum FlowLane {
+		/// The funds that leave a pool when a member withdraws unbonded funds.
+		#[codec(index = 0)]
+		Withdraw,
 	}
 
 	#[pallet::error]
@@ -2516,6 +2527,9 @@ pub mod pallet {
 				balance: balance_to_unbond,
 			});
 
+			// Everything that leaves the pool in this call.
+			let mut released_balance = balance_to_unbond;
+
 			let post_info_weight = if member.total_points().is_zero() {
 				// remove any `ClaimPermission` associated with the member.
 				ClaimPermissions::<T>::remove(&member_account);
@@ -2538,6 +2552,7 @@ pub mod pallet {
 					},
 					None => Zero::zero(),
 				};
+				released_balance.saturating_accrue(dangling_withdrawal);
 
 				Self::deposit_event(Event::<T>::MemberRemoved {
 					pool_id: member.pool_id,
@@ -2559,6 +2574,8 @@ pub mod pallet {
 				PoolMembers::<T>::insert(&member_account, member);
 				T::WeightInfo::withdraw_unbonded_update(num_slashing_spans)
 			};
+
+			T::FlowLimiter::note(FlowLane::Withdraw, released_balance)?;
 
 			Ok(Some(post_info_weight.saturating_add(slash_weight)).into())
 		}

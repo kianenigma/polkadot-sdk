@@ -18,6 +18,7 @@
 mod call;
 pub mod composite_helper;
 mod config;
+mod flow_lane;
 mod freeze_reason;
 mod hold_reason;
 mod inherent;
@@ -32,6 +33,7 @@ mod view_function;
 
 pub use call::expand_outer_dispatch;
 pub use config::expand_outer_config;
+pub use flow_lane::expand_outer_flow_lane;
 pub use freeze_reason::expand_outer_freeze_reason;
 pub use hold_reason::expand_outer_hold_reason;
 pub use inherent::expand_outer_inherent;

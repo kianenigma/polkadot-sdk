@@ -317,6 +317,7 @@ impl pallet_staking_async::IsValidatorInactive<AccountId> for IsValidatorInactiv
 }
 
 impl pallet_staking_async::Config for Runtime {
+	type FlowLimiter = FlowLimiter;
 	type Filter = ();
 	type OldCurrency = Balances;
 	type Currency = Balances;
@@ -691,6 +692,7 @@ parameter_types! {
 }
 
 impl pallet_nomination_pools::Config for Runtime {
+	type FlowLimiter = FlowLimiter;
 	type RuntimeEvent = RuntimeEvent;
 	type Currency = Balances;
 	type RuntimeFreezeReason = RuntimeFreezeReason;

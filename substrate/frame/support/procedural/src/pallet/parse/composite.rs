@@ -27,6 +27,7 @@ pub mod keyword {
 	syn::custom_keyword!(LockId);
 	syn::custom_keyword!(SlashReason);
 	syn::custom_keyword!(Task);
+	syn::custom_keyword!(FlowLane);
 
 	pub enum CompositeKeyword {
 		FreezeReason(FreezeReason),
@@ -34,6 +35,7 @@ pub mod keyword {
 		LockId(LockId),
 		SlashReason(SlashReason),
 		Task(Task),
+		FlowLane(FlowLane),
 	}
 
 	impl ToTokens for CompositeKeyword {
@@ -45,6 +47,7 @@ pub mod keyword {
 				LockId(inner) => inner.to_tokens(tokens),
 				SlashReason(inner) => inner.to_tokens(tokens),
 				Task(inner) => inner.to_tokens(tokens),
+				FlowLane(inner) => inner.to_tokens(tokens),
 			}
 		}
 	}
@@ -62,6 +65,8 @@ pub mod keyword {
 				Ok(Self::SlashReason(input.parse()?))
 			} else if lookahead.peek(Task) {
 				Ok(Self::Task(input.parse()?))
+			} else if lookahead.peek(FlowLane) {
+				Ok(Self::FlowLane(input.parse()?))
 			} else {
 				Err(lookahead.error())
 			}
@@ -80,6 +85,7 @@ pub mod keyword {
 					Task(_) => "Task",
 					LockId(_) => "LockId",
 					SlashReason(_) => "SlashReason",
+					FlowLane(_) => "FlowLane",
 				}
 			)
 		}
@@ -95,8 +101,11 @@ pub struct CompositeDef {
 	pub generics: syn::Generics,
 	/// The span of the pallet::composite_enum attribute.
 	pub attr_span: proc_macro2::Span,
-	/// Variant count of the pallet::composite_enum.
-	pub variant_count: u32,
+	/// Variant count of the pallet::composite_enum, or `None` if a variant has fields. The values
+	/// of such an enum cannot be counted, so it does not implement `VariantCount`.
+	pub variant_count: Option<u32>,
+	/// Whether the enum is generic over the pallet's `T`, as in `HoldReason<T: Config>`.
+	pub is_generic: bool,
 }
 
 impl CompositeDef {
@@ -105,23 +114,7 @@ impl CompositeDef {
 		scrate: &syn::Path,
 		item: &mut syn::Item,
 	) -> syn::Result<Self> {
-		let item = if let syn::Item::Enum(item) = item {
-			// check variants: composite enums support only field-less enum variants. This is
-			// because fields can introduce too many possibilities, making it challenging to compute
-			// a fixed variant count.
-			for variant in &item.variants {
-				match variant.fields {
-					syn::Fields::Named(_) | syn::Fields::Unnamed(_) => {
-						return Err(syn::Error::new(
-							variant.ident.span(),
-							"The composite enum does not support variants with fields!",
-						))
-					},
-					syn::Fields::Unit => (),
-				}
-			}
-			item
-		} else {
+		let syn::Item::Enum(item) = item else {
 			return Err(syn::Error::new(
 				item.span(),
 				"Invalid pallet::composite_enum, expected enum item",
@@ -133,11 +126,21 @@ impl CompositeDef {
 			return Err(syn::Error::new(item.span(), msg));
 		}
 
-		let has_instance = if item.generics.params.first().is_some() {
-			helper::check_config_def_gen(&item.generics, item.ident.span())?;
-			true
-		} else {
-			false
+		// Variants can have fields. The aggregate enum puts the whole pallet enum in one variant,
+		// so this adds one level of data, as in `RuntimeHoldReason::Pallet(HoldReason::A(1))`.
+		let has_fields = item.variants.iter().any(|v| !matches!(v.fields, syn::Fields::Unit));
+
+		// Either no generics, `I: 'static = ()`, or the generics of the pallet, as in events.
+		let (is_generic, instance) = match item.generics.params.first() {
+			None => (false, None),
+			Some(syn::GenericParam::Type(param)) if param.ident == "I" => {
+				helper::check_config_def_gen(&item.generics, item.ident.span())?;
+				(false, Some(quote::quote!(I)))
+			},
+			Some(_) => {
+				let usage = helper::check_type_def_gen(&item.generics, item.ident.span())?;
+				(true, usage.has_instance.then(|| quote::quote!(I)))
+			},
 		};
 
 		let has_derive_attr = item.attrs.iter().any(|attr| {
@@ -149,30 +152,56 @@ impl CompositeDef {
 		});
 
 		if !has_derive_attr {
-			let derive_attr: syn::Attribute = syn::parse_quote! {
-				#[derive(
-					Copy, Clone, Eq, PartialEq,
-					#scrate::__private::codec::Encode,
-					#scrate::__private::codec::Decode,
-					#scrate::__private::codec::DecodeWithMemTracking,
-					#scrate::__private::codec::MaxEncodedLen,
-					#scrate::__private::scale_info::TypeInfo,
-					#scrate::__private::Debug,
-				)]
+			// A field may not be `Copy`, and `T` is not `Clone` or `Debug` in general.
+			let copy = (!has_fields).then(|| quote::quote!(Copy,));
+			let derive_attr: syn::Attribute = if is_generic {
+				syn::parse_quote! {
+					#[derive(
+						#scrate::CloneNoBound,
+						#scrate::EqNoBound,
+						#scrate::PartialEqNoBound,
+						#scrate::DebugNoBound,
+						#scrate::__private::codec::Encode,
+						#scrate::__private::codec::Decode,
+						#scrate::__private::codec::DecodeWithMemTracking,
+						#scrate::__private::codec::MaxEncodedLen,
+						#scrate::__private::scale_info::TypeInfo,
+					)]
+				}
+			} else {
+				syn::parse_quote! {
+					#[derive(
+						#copy Clone, Eq, PartialEq,
+						#scrate::__private::codec::Encode,
+						#scrate::__private::codec::Decode,
+						#scrate::__private::codec::DecodeWithMemTracking,
+						#scrate::__private::codec::MaxEncodedLen,
+						#scrate::__private::scale_info::TypeInfo,
+						#scrate::__private::Debug,
+					)]
+				}
 			};
 			item.attrs.push(derive_attr);
 		}
 
-		if has_instance {
+		if is_generic {
+			let instance = instance.iter();
+			item.attrs.push(syn::parse_quote! {
+				#[scale_info(skip_type_params(T #(, #instance)*))]
+			});
+		} else if instance.is_some() {
 			item.attrs.push(syn::parse_quote! {
 				#[scale_info(skip_type_params(I))]
 			});
+		}
 
+		// `I` is not used otherwise.
+		if let Some(instance) = &instance {
 			item.variants.push(syn::parse_quote! {
 				#[doc(hidden)]
 				#[codec(skip)]
 				__Ignore(
-					::core::marker::PhantomData<I>,
+					::core::marker::PhantomData<#instance>,
 				)
 			});
 		}
@@ -184,8 +213,9 @@ impl CompositeDef {
 			composite_keyword,
 			attr_span,
 			generics: item.generics.clone(),
-			variant_count: item.variants.len() as u32,
+			variant_count: (!has_fields).then(|| item.variants.len() as u32),
 			ident: item.ident.clone(),
+			is_generic,
 		})
 	}
 }

@@ -172,7 +172,7 @@ pub mod pallet {
 				Mutate as FungiblesMutate,
 			},
 			tokens::{DepositConsequence, Fortitude, Precision, Preservation, Provenance},
-			CallerTrait, Consideration, EnsureOriginWithArg, Footprint, OriginTrait,
+			CallerTrait, Consideration, EnsureOriginWithArg, FlowLimit, Footprint, OriginTrait,
 		},
 		PalletId,
 	};
@@ -399,6 +399,9 @@ pub mod pallet {
 		/// Asset identifier type.
 		type AssetId: Parameter + Member + Clone + MaybeSerializeDeserialize + MaxEncodedLen + Ord;
 
+		/// Limits how much [`Pallet::mint`] and [`Pallet::redeem`] can move per unit of time.
+		type FlowLimiter: FlowLimit<FlowLane<Self>, BalanceOf<Self>>;
+
 		/// A type representing the weights required by the dispatchables of this pallet.
 		type WeightInfo: WeightInfo;
 
@@ -453,6 +456,20 @@ pub mod pallet {
 	#[pallet::pallet]
 	#[pallet::storage_version(STORAGE_VERSION)]
 	pub struct Pallet<T>(_);
+
+	/// The flows of this pallet that can be limited, see [`Config::FlowLimiter`].
+	///
+	/// Both are per PSM instance, across all its external assets, in units of the internal asset.
+	#[pallet::composite_enum]
+	pub enum FlowLane<T: Config> {
+		/// The internal asset minted by [`Pallet::mint`], including the fee.
+		#[codec(index = 0)]
+		Mint(T::AssetId),
+		/// The internal asset burned by [`Pallet::redeem`], which is the value that leaves the
+		/// reserve.
+		#[codec(index = 1)]
+		Redeem(T::AssetId),
+	}
 
 	/// A reason for this pallet placing a hold on funds.
 	#[pallet::composite_enum]
@@ -803,6 +820,7 @@ pub mod pallet {
 			}
 
 			PsmDebt::<T>::insert(&internal_asset, &external_asset, new_debt);
+			T::FlowLimiter::note(FlowLane::Mint(internal_asset.clone()), internal_equivalent)?;
 
 			Self::deposit_event(Event::Minted {
 				who,
@@ -970,6 +988,7 @@ pub mod pallet {
 			PsmDebt::<T>::mutate(&internal_asset, &external_asset, |debt| {
 				*debt = debt.saturating_sub(burned);
 			});
+			T::FlowLimiter::note(FlowLane::Redeem(internal_asset.clone()), burned)?;
 
 			Self::deposit_event(Event::Redeemed {
 				who,

@@ -24,9 +24,10 @@ use crate::{
 	session_rotation::{self, Eras, Rotator},
 	slashing::OffenceRecord,
 	weights::WeightInfo,
-	BalanceOf, EraRewardPoints, Exposure, Forcing, LedgerIntegrityState, MaxNominationsOf,
-	Nominations, NominationsQuota, PositiveImbalanceOf, PotAccountProvider, RewardDestination,
-	RewardKind, RewardPoint, RewardPot, SnapshotStatus, StakingLedger, ValidatorPrefs, STAKING_ID,
+	BalanceOf, EraRewardPoints, Exposure, FlowLane, Forcing, LedgerIntegrityState,
+	MaxNominationsOf, Nominations, NominationsQuota, PositiveImbalanceOf, PotAccountProvider,
+	RewardDestination, RewardKind, RewardPoint, RewardPot, SnapshotStatus, StakingLedger,
+	ValidatorPrefs, STAKING_ID,
 };
 use alloc::{boxed::Box, vec, vec::Vec};
 use frame_election_provider_support::{
@@ -38,8 +39,8 @@ use frame_support::{
 	dispatch::WithPostDispatchInfo,
 	pallet_prelude::*,
 	traits::{
-		fungible::Mutate as FunMutate, tokens::Preservation, Defensive, DefensiveSaturating, Get,
-		Imbalance, InspectLockableCurrency, LockableCurrency, OnUnbalanced,
+		fungible::Mutate as FunMutate, tokens::Preservation, Defensive, DefensiveSaturating,
+		FlowLimit, Get, Imbalance, InspectLockableCurrency, LockableCurrency, OnUnbalanced,
 	},
 	weights::Weight,
 	StorageDoubleMap,
@@ -312,6 +313,7 @@ impl<T: Config> Pallet<T> {
 		if new_total < old_total {
 			// Already checked that this won't overflow by entry condition.
 			let value = old_total.defensive_saturating_sub(new_total);
+			T::FlowLimiter::note(FlowLane::Withdraw, value)?;
 			Self::deposit_event(Event::<T>::Withdrawn { stash, amount: value });
 
 			// notify listeners.

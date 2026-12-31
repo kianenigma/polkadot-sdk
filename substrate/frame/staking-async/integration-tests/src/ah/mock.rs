@@ -464,6 +464,7 @@ parameter_types! {
 }
 
 impl pallet_staking_async::Config for Runtime {
+	type FlowLimiter = ();
 	type Filter = ();
 	type RuntimeHoldReason = RuntimeHoldReason;
 

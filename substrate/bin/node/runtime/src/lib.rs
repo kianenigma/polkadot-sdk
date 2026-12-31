@@ -1004,6 +1004,7 @@ impl Convert<sp_core::U256, Balance> for U256ToBalance {
 }
 
 impl pallet_nomination_pools::Config for Runtime {
+	type FlowLimiter = ();
 	type WeightInfo = ();
 	type RuntimeEvent = RuntimeEvent;
 	type Currency = Balances;
@@ -3320,6 +3321,7 @@ impl pallet_psm::BenchmarkHelper<u32, AccountId> for PsmBenchmarkHelper {
 
 /// Configure the PSM (Peg Stability Module) pallet.
 impl pallet_psm::Config for Runtime {
+	type FlowLimiter = ();
 	type Fungibles = Assets;
 	type Consideration = HoldConsideration<
 		AccountId,

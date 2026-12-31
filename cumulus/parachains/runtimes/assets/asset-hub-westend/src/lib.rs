@@ -1108,10 +1108,12 @@ impl pallet_message_queue::Config for Runtime {
 		cumulus_primitives_core::AggregateMessageOrigin,
 	>;
 	#[cfg(not(feature = "runtime-benchmarks"))]
-	type MessageProcessor = xcm_builder::ProcessXcmMessage<
-		AggregateMessageOrigin,
-		xcm_executor::XcmExecutor<xcm_config::XcmConfig>,
-		RuntimeCall,
+	type MessageProcessor = xcm_builder::ParkOnFlowLimit<
+		xcm_builder::ProcessXcmMessage<
+			AggregateMessageOrigin,
+			xcm_executor::XcmExecutor<xcm_config::XcmConfig>,
+			RuntimeCall,
+		>,
 	>;
 	type Size = u32;
 	// The XCMP queue pallet is only ever able to handle the `Sibling(ParaId)` origin:
@@ -1762,6 +1764,7 @@ impl pallet_psm::BenchmarkHelper<xcm::v5::Location, AccountId> for PsmBenchmarkH
 }
 
 impl pallet_psm::Config for Runtime {
+	type FlowLimiter = FlowLimiter;
 	type Fungibles = LocalAndForeignAssets;
 	type Consideration = HoldConsideration<
 		AccountId,
@@ -1778,6 +1781,18 @@ impl pallet_psm::Config for Runtime {
 	type MaxExternals = ConstU32<3>;
 	#[cfg(feature = "runtime-benchmarks")]
 	type BenchmarkHelper = PsmBenchmarkHelper;
+}
+
+impl pallet_flow_limiter::Config for Runtime {
+	type RuntimeFlowLane = RuntimeFlowLane;
+	type Balance = Balance;
+	// Relay chain blocks: this chain's own block time can change, and a stalled chain should not
+	// stop limits from recovering.
+	type BlockNumberProvider = RelaychainDataProvider<Runtime>;
+	// Enough for, e.g., a day, a week and a month.
+	type MaxWindows = ConstU32<4>;
+	type AdminOrigin = EnsureRoot<AccountId>;
+	type ResetOrigin = EnsureRoot<AccountId>;
 }
 
 // Create the runtime by composing the FRAME pallets that were previously configured.
@@ -1854,6 +1869,7 @@ construct_runtime!(
 		AssetsPrecompilesPermit: pallet_assets_precompiles::permit::pallet = 63,
 		VestingPrecompiles: pallet_vesting_precompiles::pallet = 64,
 		Psm: pallet_psm = 65,
+		FlowLimiter: pallet_flow_limiter = 67,
 
 		StateTrieMigration: pallet_state_trie_migration = 70,
 

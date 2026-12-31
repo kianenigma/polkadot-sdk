@@ -574,6 +574,7 @@ pub(crate) fn setup_dap() {
 }
 
 impl Config for Test {
+	type FlowLimiter = ();
 	type OldCurrency = Balances;
 	type Currency = Balances;
 	type RewardRemainder = RewardRemainderMock;
