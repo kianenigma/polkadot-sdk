@@ -276,6 +276,9 @@ impl<
 		ReserveHolders: Contains<Location>,
 	> TransactAsset for FlowLimitedTransactor<Inner, Limiter, Lane, LimitedAssets, ReserveHolders>
 {
+	// Every method calls the same one of `Inner`. The two variants, with and without surplus, are
+	// not interchangeable: a transactor may only implement one, as the one for ERC-20s does.
+
 	fn can_check_in(origin: &Location, what: &Asset, context: &XcmContext) -> XcmResult {
 		Inner::can_check_in(origin, what, context)
 	}
