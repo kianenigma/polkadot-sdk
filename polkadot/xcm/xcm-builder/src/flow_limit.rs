@@ -41,6 +41,56 @@
 //! is still no room it fails, and the message stays. A local execution over a limit fails, and the
 //! extrinsic with it.
 //!
+//! ## Where it sits
+//!
+//! ```text
+//!    another chain                    an account, a contract, governance
+//!         |                                         |
+//!         | XCM                                     | execute, transfer_assets,
+//!         v                                         | claim_assets, ...
+//!   message queue                                   v
+//!    keeps messages and                         pallet-xcm
+//!    runs them, block by block                      |
+//!         |                                         |
+//!         | process_message                         |
+//!         v                                         |
+//!   ParkOnFlowLimit                                 |
+//!         |                                         |
+//!         v                                         |
+//!   ProcessXcmMessage                               |
+//!         |                                         |
+//!         +------> XcmExecutor: runs the program <--+
+//!                    |
+//!                    | withdraw_asset, deposit_asset, transfer_asset, ...
+//!                    v
+//!              FlowLimitedTransactor ---- note(lane, amount) ----> FlowLimit
+//!                    |               <--- ok, or refused ---------
+//!                    |
+//!                    | the same calls
+//!                    v
+//!              the runtime's own transactors: balances, assets, ERC-20s, ...
+//! ```
+//!
+//! When a note is refused, the transactor returns an error, the instruction fails, and the program
+//! stops there. What follows depends on who ran it:
+//!
+//! - **The message queue:** [`ParkOnFlowLimit`] sees that a limit was the reason, and tells the
+//!   queue to keep the message.
+//! - **`pallet-xcm`:** the call returns an error, and the extrinsic is rolled back. The message
+//!   queue has no part in this, and nothing is kept.
+//!
+//! These are all the ways to get here:
+//!
+//! - **A message from another chain:** the relay chain, a sibling, or a bridge. The queue runs it.
+//! - **`execute_overweight` of the message queue:** anyone can use it to run a message that the
+//!   queue kept.
+//! - **`execute` of `pallet-xcm`:** an account runs any program it likes. Contracts can do the same
+//!   through the precompile.
+//! - **The other calls of `pallet-xcm` that move assets:** all kinds of transfers and teleports,
+//!   and `claim_assets`. They put a program together and run it in the same way.
+//! - **Delivery fees:** a call that sends a message, such as `send` of `pallet-xcm`, takes them
+//!   from the account with a `withdraw_asset`, without running a program.
+//!
 //! ## Order and transactional context
 //!
 //! [`FlowLimit`] asks to be called last, and in a transactional context. The transactor makes each
