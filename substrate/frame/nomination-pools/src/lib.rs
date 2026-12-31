@@ -2575,7 +2575,11 @@ pub mod pallet {
 				T::WeightInfo::withdraw_unbonded_update(num_slashing_spans)
 			};
 
-			T::FlowLimiter::note(FlowLane::Withdraw, released_balance)?;
+			if caller == member_account {
+				T::FlowLimiter::note(FlowLane::Withdraw, released_balance)?;
+			} else {
+				T::FlowLimiter::note_on_behalf(FlowLane::Withdraw, released_balance)?;
+			}
 
 			Ok(Some(post_info_weight.saturating_add(slash_weight)).into())
 		}

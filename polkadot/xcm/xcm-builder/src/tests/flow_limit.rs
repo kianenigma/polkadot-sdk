@@ -62,6 +62,10 @@ impl FlowLimit<AnyLane, u128> for Limiter {
 		unhashed::put(NOTED, &total);
 		Ok(())
 	}
+
+	fn note_on_behalf(_: AnyLane, _: u128) -> DispatchResult {
+		unreachable!("XCM moves what belongs to its origin")
+	}
 }
 
 /// One account. A deposit below 10 into an empty account fails.
@@ -100,10 +104,12 @@ type Limited = FlowLimitedTransactor<
 	AnyLane,
 	Equals<AssetIdOfHere>,
 	frame_support::traits::Nothing,
+	Equals<Trap>,
 >;
 
 frame_support::parameter_types! {
 	pub AssetIdOfHere: AssetId = AssetId(Here.into());
+	pub Trap: Location = GeneralIndex(1).into();
 }
 
 fn amount_of(what: &AssetsInHolding) -> u128 {
@@ -144,7 +150,7 @@ fn a_withdrawal_the_account_cannot_cover_never_reaches_the_limit() {
 		// Given: an amount that is over both the balance and the limit.
 		unhashed::put(BALANCE, &50u128);
 
-		// Then: it fails for the balance, so the message is not parked for the limit.
+		// Then: it fails for the balance.
 		let error = withdraw(1_000).unwrap_err();
 		assert_eq!(error, XcmError::FailedToTransactAsset("insufficient balance"));
 		assert_eq!((balance(), noted()), (50, 0));
@@ -177,5 +183,19 @@ fn a_refused_deposit_returns_the_assets() {
 
 		assert_eq!(amount_of(&returned), 101);
 		assert_eq!((balance(), noted()), (0, 0));
+	});
+}
+
+#[test]
+fn a_deposit_that_must_not_be_refused_is_not_noted() {
+	sp_io::TestExternalities::default().execute_with(|| {
+		// Given: nothing is left of the limit.
+		assert_ok!(deposit(CAP));
+
+		// When
+		assert_ok!(Limited::deposit_asset(asset_to_holding((Here, 20).into()), &Trap::get(), None));
+
+		// Then
+		assert_eq!((balance(), noted()), (CAP + 20, CAP));
 	});
 }

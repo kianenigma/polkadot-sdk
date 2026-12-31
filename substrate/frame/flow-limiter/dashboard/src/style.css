@@ -1,0 +1,270 @@
+:root {
+	color-scheme: light;
+	--surface: #ffffff;
+	--page: #eef1f4;
+	--ink: #191919;
+	--ink-2: #5c6167;
+	--line: #d9dee3;
+	--flow: #257de0;
+	--flow-track: #cce3fd;
+	--warning: #fbb315;
+	--warning-track: #fdeabf;
+	--critical: #dc3c3d;
+	--critical-track: #f8d3d3;
+	--good: #0aac23;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		color-scheme: dark;
+		--surface: #191919;
+		--page: #0f1113;
+		--ink: #efefef;
+		--ink-2: #a3a8ad;
+		--line: #32363a;
+		--flow: #338ced;
+		--flow-track: #17324f;
+		--warning-track: #4a3a12;
+		--critical-track: #4d2020;
+	}
+}
+
+* {
+	box-sizing: border-box;
+}
+
+body {
+	margin: 0;
+	background: var(--page);
+	color: var(--ink);
+	font: 15px/1.45 "Avenir Next", Avenir, "Segoe UI", "Noto Sans", sans-serif;
+	font-variant-numeric: tabular-nums;
+}
+
+header,
+main {
+	max-width: 1080px;
+	margin: 0 auto;
+	padding: 0 24px;
+}
+
+header {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px 24px;
+	align-items: center;
+	justify-content: space-between;
+	padding-top: 28px;
+}
+
+h1 {
+	margin: 0;
+	font-size: 26px;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+}
+
+h2 {
+	margin: 32px 0 8px;
+	font-size: 17px;
+	font-weight: 600;
+}
+
+form {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+	color: var(--ink-2);
+}
+
+input,
+button {
+	font: inherit;
+	color: var(--ink);
+	background: var(--surface);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	padding: 6px 10px;
+}
+
+input {
+	width: 280px;
+}
+
+button {
+	cursor: pointer;
+}
+
+:is(input, button, svg):focus-visible {
+	outline: 2px solid var(--flow);
+	outline-offset: 2px;
+}
+
+#status {
+	margin: 6px 0 20px;
+	color: var(--ink-2);
+}
+
+#parked {
+	margin: 14px 24px 0;
+	color: var(--ink-2);
+}
+
+:is(#status, #parked) strong {
+	color: var(--ink);
+	font-weight: 600;
+}
+
+/* One lane: what it is, how full its windows are, and how that went. */
+
+.lane {
+	display: grid;
+	grid-template-columns: 250px 1fr 220px;
+	gap: 8px 28px;
+	padding: 18px 20px;
+	background: var(--surface);
+	border-top: 1px solid var(--line);
+	border-left: 4px solid transparent;
+}
+
+.lane:first-child {
+	border-top: 0;
+	border-top-right-radius: 8px;
+}
+
+.lane:last-child {
+	border-bottom-right-radius: 8px;
+}
+
+.lane[data-state="tripped"] {
+	border-left-color: var(--critical);
+}
+
+.lane h3 {
+	margin: 0;
+	font-size: 16px;
+	font-weight: 600;
+}
+
+.lane h3 span {
+	color: var(--ink-2);
+	font-weight: 400;
+}
+
+.lane p {
+	margin: 2px 0 0;
+	color: var(--ink-2);
+	font-size: 13.5px;
+	overflow-wrap: anywhere;
+}
+
+.state {
+	display: inline-flex;
+	gap: 6px;
+	align-items: center;
+	color: var(--ink) !important;
+}
+
+.state svg {
+	flex: none;
+}
+
+.window + .window {
+	margin-top: 12px;
+}
+
+.window .figures {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	font-size: 14px;
+}
+
+.window .figures span:last-child {
+	color: var(--ink-2);
+}
+
+.meter {
+	position: relative;
+	height: 12px;
+	margin: 5px 0 3px;
+	border-radius: 4px;
+	background: var(--track);
+}
+
+.meter .fill {
+	height: 100%;
+	border-radius: 4px;
+	background: var(--fill);
+	transition: width 0.4s;
+}
+
+/* Where a breaker trips. */
+.meter .trip {
+	position: absolute;
+	top: -3px;
+	bottom: -3px;
+	width: 2px;
+	background: var(--ink);
+}
+
+.lane .history {
+	width: 100%;
+	height: 58px;
+	display: block;
+}
+
+.lane .history + p {
+	margin-top: 4px;
+}
+
+table {
+	width: 100%;
+	border-collapse: collapse;
+	background: var(--surface);
+	border-radius: 8px;
+	margin-bottom: 40px;
+	font-size: 14px;
+}
+
+th,
+td {
+	text-align: left;
+	vertical-align: top;
+	padding: 7px 20px;
+	border-top: 1px solid var(--line);
+	overflow-wrap: anywhere;
+}
+
+thead th {
+	border-top: 0;
+	color: var(--ink-2);
+	font-weight: 500;
+}
+
+:is(th, td):first-child {
+	white-space: nowrap;
+	color: var(--ink-2);
+}
+
+#tooltip {
+	position: fixed;
+	pointer-events: none;
+	padding: 5px 9px;
+	border-radius: 6px;
+	background: var(--ink);
+	color: var(--surface);
+	font-size: 13px;
+}
+
+@media (max-width: 860px) {
+	.lane {
+		grid-template-columns: 1fr;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.meter .fill {
+		transition: none;
+	}
+}

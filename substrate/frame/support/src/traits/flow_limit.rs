@@ -33,8 +33,11 @@ use sp_runtime::DispatchResult;
 /// [`FlowLimit::note`] must be the last thing that can fail: after every check, and after the value
 /// has moved. A refusal then always means that the limit is the only thing in the way, and never
 /// that the caller asked for something it could not do anyway, such as moving funds it does not
-/// have. An implementation may act on a refusal, for example by raising an alarm, and must be able
-/// to rely on this.
+/// have. An implementation may act on a refusal, for example by closing the lane for everyone, and
+/// must be able to rely on this.
+///
+/// For the same reason, only call it if the caller moves what is theirs. If they move someone
+/// else's value, as anyone can in some calls, use [`FlowLimit::note_on_behalf`].
 ///
 /// ## Call it in a transactional context
 ///
@@ -50,11 +53,24 @@ pub trait FlowLimit<Lane, Amount> {
 	/// Returns an error, and notes nothing, if this would take the lane over its limit. A lane
 	/// without a limit accepts any amount.
 	fn note(lane: Lane, amount: Amount) -> DispatchResult;
+
+	/// Like [`FlowLimit::note`], but for value that the caller moves for someone else.
+	///
+	/// The amount counts in the same way. But it can never close the lane: an amount that would is
+	/// refused, and a refusal has no effect other than the error. Nor can it help the caller to
+	/// close the lane with a little more of their own, if all of it is rolled back. Otherwise they
+	/// could close it for free, since they have nothing at stake, and the value is still there
+	/// afterwards for them to do it again.
+	fn note_on_behalf(lane: Lane, amount: Amount) -> DispatchResult;
 }
 
 /// No limit on any lane.
 impl<Lane, Amount> FlowLimit<Lane, Amount> for () {
 	fn note(_: Lane, _: Amount) -> DispatchResult {
+		Ok(())
+	}
+
+	fn note_on_behalf(_: Lane, _: Amount) -> DispatchResult {
 		Ok(())
 	}
 }

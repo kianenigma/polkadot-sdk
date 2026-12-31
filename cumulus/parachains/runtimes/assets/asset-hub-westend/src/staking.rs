@@ -781,6 +781,7 @@ where
 			),
 			frame_metadata_hash_extension::CheckMetadataHash::<Runtime>::new(false),
 			pallet_revive::evm::tx_extension::SetOrigin::<Runtime>::default(),
+			pallet_flow_limiter::TripOnRefusal::<Runtime>::new(),
 		)
 			.into()
 	}
@@ -828,6 +829,7 @@ where
 			)),
 			frame_metadata_hash_extension::CheckMetadataHash::<Runtime>::new(true),
 			pallet_revive::evm::tx_extension::SetOrigin::<Runtime>::default(),
+			pallet_flow_limiter::TripOnRefusal::<Runtime>::new(),
 		));
 		let raw_payload = SignedPayload::new(call, tx_ext)
 			.map_err(|e| {

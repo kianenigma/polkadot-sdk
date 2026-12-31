@@ -78,26 +78,41 @@ pub enum Mode {
 	/// Refuse what does not fit, and recover on its own as used capacity comes back.
 	///
 	/// Guarantees what each window guarantees, see [`Limit`]: it slows a flow down to the rate of
-	/// its tightest window, and never stops it.
+	/// its tightest window, and never stops it. Messages from other chains that it refused still
+	/// have to be released, see [`crate::ParkRefused`].
 	#[codec(index = 0)]
 	Leaky,
 	/// Like [`Mode::Leaky`], and also trip once a note fills any window to `trip_at` of its cap
-	/// or more. A tripped lane refuses everything until it is reset.
+	/// or more, or is refused because it does not fit. A tripped lane refuses everything until it
+	/// is reset.
 	///
 	/// Guarantees what [`Mode::Leaky`] guarantees, and also: a flow that pushes any window past
-	/// `trip_at` stops completely, until someone with the reset origin looks at it. A flow that
-	/// stays below `trip_at` in every window is never stopped. So a breaker suits a lane where
-	/// heavy use means something is wrong, and a leaky lane suits one where heavy use is
-	/// legitimate but should be spread out.
+	/// `trip_at`, or tries to, stops completely, until someone with the reset origin looks at it.
+	/// A flow that stays below `trip_at` in every window is never stopped. So a breaker suits a
+	/// lane where heavy use means something is wrong, and a leaky lane suits one where heavy use
+	/// is legitimate but should be spread out.
 	///
-	/// A note that is refused cannot trip the lane: it fails, and the failed call's changes are
-	/// rolled back, the trip included. Nothing flowed, so nothing is lost, but the lane only trips
-	/// on what it let through. Set `trip_at` below 100% for it to trip before the cap refuses.
+	/// A flow that others move on behalf of its owners, see
+	/// [`frame_support::traits::FlowLimit::note_on_behalf`], never trips the lane. It is refused
+	/// where it would, so it stays at the rate of the windows instead. Someone who can have others
+	/// move their value can avoid a trip this way, so do not rely on [`crate::Event::Tripped`]
+	/// alone to notice.
+	///
+	/// Tripping on a refused note needs help from outside of the call that made it, see
+	/// [`crate::TripOnRefusal`], which also has exceptions. Without that, the lane only trips on
+	/// what it let through.
 	#[codec(index = 1)]
 	Breaker {
 		/// The share of a window's cap whose use trips the lane.
 		trip_at: Perbill,
 	},
+}
+
+impl Mode {
+	/// Whether this is [`Mode::Breaker`].
+	pub fn is_breaker(&self) -> bool {
+		matches!(self, Self::Breaker { .. })
+	}
 }
 
 /// The limit of a lane: one or more windows, all checked by a single note, and what to do when
@@ -330,10 +345,19 @@ where
 		Ok(self.tripped)
 	}
 
+	/// Trip the lane because it refused a note, if it is a [`Mode::Breaker`]. Returns whether this
+	/// tripped the lane.
+	pub fn trip(&mut self) -> bool {
+		let trips = self.mode.is_breaker() && !self.tripped;
+		self.tripped |= trips;
+		trips
+	}
+
 	/// Replace the limit at `now`.
 	///
 	/// A window of the same length as an old one keeps what is in use of it; any other window
-	/// starts empty. Whether the lane is tripped is kept.
+	/// starts empty. A tripped lane stays tripped, unless it becomes a [`Mode::Leaky`] one, which
+	/// is never tripped.
 	pub fn set_limit(
 		&mut self,
 		now: BlockNumber,
@@ -353,6 +377,7 @@ where
 			.collect::<Vec<_>>();
 		self.windows = BoundedVec::truncate_from(windows);
 		self.mode = limit.mode;
+		self.tripped &= self.mode.is_breaker();
 	}
 
 	/// Untrip the lane and empty every window.

@@ -34,7 +34,7 @@ use frame_support::{
 	traits::{
 		fungible::HoldConsideration,
 		tokens::imbalance::{ResolveAssetTo, ResolveTo},
-		ConstU32, ConstU8, Contains, Equals, Everything, LinearStoragePrice, PalletInfoAccess,
+		ConstU32, ConstU8, Contains, Equals, Everything, Get, LinearStoragePrice, PalletInfoAccess,
 	},
 	PalletId,
 };
@@ -270,6 +270,17 @@ impl Contains<Location> for ReserveHolders {
 	}
 }
 
+/// The accounts XCM pays into without handling a failure, so whose deposits must not be refused by
+/// [`FlowLimitedTransactor`]: the assets would be burned. What a program leaves behind is trapped in
+/// the first one, and delivery fees go to the second.
+pub struct TrapAndFeeAccounts;
+impl Contains<Location> for TrapAndFeeAccounts {
+	fn contains(location: &Location) -> bool {
+		*location == pallet_xcm::AccountId32TrapLocation::get() ||
+			*location == Location::from(DapStagingAccount::get())
+	}
+}
+
 /// This is the type we use to convert an (incoming) XCM origin into a local `Origin` instance,
 /// ready for dispatching a transaction with Xcm's `Transact`. There is an `OriginKind` which can
 /// biases the kind of local `Origin` it will become.
@@ -473,6 +484,7 @@ impl xcm_executor::Config for XcmConfig {
 		pallet_xcm::FlowLane,
 		FlowLimitedAssets,
 		ReserveHolders,
+		TrapAndFeeAccounts,
 	>;
 	type OriginConverter = XcmOriginToTransactDispatchOrigin;
 	type IsReserve = TrustedReserves;

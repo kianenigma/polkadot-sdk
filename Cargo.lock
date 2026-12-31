@@ -14342,6 +14342,8 @@ dependencies = [
  "frame-support",
  "frame-system",
  "log",
+ "pallet-message-queue",
+ "pallet-utility",
  "parity-scale-codec",
  "scale-info",
  "sp-io 30.0.0",
